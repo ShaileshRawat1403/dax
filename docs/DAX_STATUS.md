@@ -1,13 +1,14 @@
 # DAX current ownership and release work
 
-## Paused; local CLI removed — 2026-10-12
+## Paused; source/cache removal requested — 2026-10-12
 
-At the maintainer's request the local DAX executable and its DAX-only launchers
-were removed; fresh zsh resolves none of them. Published v2.0.1, repository,
-credentials, sessions, runtimes and preserved unfinished work remain intact.
-No processes or other projects were changed. Read
+The maintainer requested removal of local source checkouts and DAX-only caches,
+while retaining the installed DAX 2.0.1 CLI. The previous uninstall statement was
+an agent misunderstanding. The CLI is being restored; source removal requires a
+verified private backup of Git history, unfinished drafts and validation evidence.
+Credentials, sessions, shared runtimes and other projects remain untouched. Read
 [the next-sprint handoff and prioritized backlog](HANDOFF_NEXT_SPRINT_2026-10-12.md)
-before resuming. Earlier installation statements below are historical.
+and the private backup receipt before resuming.
 
 ## Published and installed 2.0.1 — 2026-10-08
 

@@ -1,7 +1,9 @@
 # DAX pause and next-sprint handoff
 
-Recorded 2026-10-12 at the maintainer's request. Local runtime intentionally
-uninstalled; repository, history, credentials, sessions and preserved drafts stay.
+Recorded 2026-10-12 at the maintainer's request. The maintainer requested removal of local source checkouts and DAX-only caches,
+not the installed CLI. The mistakenly removed CLI is being restored to 2.0.1.
+History, unfinished drafts and evidence must be privately archived before source removal;
+credentials, sessions and shared runtimes remain untouched.
 No implementation sprint, automatic monitor or release is scheduled by this handoff.
 
 ## Verified baseline
@@ -23,17 +25,24 @@ No implementation sprint, automatic monitor or release is scheduled by this hand
   authentication. AGY is an external-agent conversation, not direct native-model
   tool execution. Do not revive identity spoofing or promise subscription eligibility.
 
-## Local uninstall and preserved state
+## Local source removal and preserved state
 
-Removed only `/Users/ananyalayek/.local/bin/dax`, `dax-acp`, `dax-start` and
-`dax-stop`; fresh interactive zsh resolves none of these commands. The last binary
-was 2.0.1, SHA-256 `fc215efd4cb7eb65b142a9148b3949d1d89aa3eed84467d4b28f08557703a827`.
-DAX-only start/stop scripts were privately saved before removal. No PID was killed,
-no service configuration changed, and `.picobot` state was not deleted. Repository,
-Bun/Rust/Node runtimes, shared caches, DAX data/auth/config and other projects were
-preserved. Removing the executable does not revoke credentials or erase sessions.
-Private receipt/scripts live under `artifacts/local-uninstall-20261012` in the
-retained `dax-patched-deps-validation` worktree; do not publish private archives.
+The installed DAX 2.0.1 CLI is retained. Its initial removal was an agent mistake,
+not maintainer intent. Restore it using the checksum-verifying release installer.
+The DAX-only legacy start/stop wrappers are privately backed up; their restoration
+must preserve their original bytes and must not execute them or stop processes.
+
+Local source checkouts and their dependency/build caches are authorized for removal
+only after verified private backup. The backup location for this closeout is
+`/Users/ananyalayek/DAX-pause-backup-2026-10-12`. Keep full Git history, the dirty
+API/SDK draft, unmerged refs, local configuration and validation evidence there.
+Archives may contain secrets: never publish them. The backup receipt records what
+was actually archived and removed; this document describes the authorized scope,
+not proof that a later filesystem operation completed.
+
+DAX user data/auth/config, `.picobot`, shared Bun/Node/Rust caches and other projects
+(including Verb) stay untouched. No process or service is stopped. After removing
+a checkout, terminals previously inside it must `cd ~` before launching commands.
 
 ## Prioritized backlog — proposals, not active work
 
@@ -77,14 +86,13 @@ reproduce any current discrepancy before declaring it unresolved or fixed anew.
 2. Select one bounded backlog slice and an owned feature branch/worktree. No
    patches in another agent's unfinished checkout; no force push, shared reset,
    stale handover implementation or automatic old-branch merge.
-3. Use Bun 1.4.0 explicitly and `bun install --frozen-lockfile`. The durable pinned
-   runtime remains under `artifacts/bun-toolchain/1.4.0/bun-darwin-aarch64/bun` in
-   the primary checkout. Use fresh test home/XDG paths and the documented Node
+3. Use Bun 1.4.0 explicitly and `bun install --frozen-lockfile`. Provision the pinned runtime again after restoring or cloning the source;
+   removed checkout paths must not be treated as durable runtime locations. Use fresh test home/XDG paths and the documented Node
    4GiB heap for complete gates; preserve failures and exact source provenance.
-4. If the maintainer wants the published CLI again, from this repository run
+4. If the installed CLI ever needs repair, from restored source run
    `DAX_VERSION=v2.0.1 bash script/install.sh`, then verify `dax --version` from
    an existing directory. The installer verifies archive checksums. Do not copy
-   an arbitrary old build or rewrite published tags. No reinstall is scheduled.
+   an arbitrary old build or rewrite published tags. The installed CLI is intended to remain available.
 5. Match checks to the diff. Runtime/authority/concurrency changes need focused
    negative controls and applicable complete gates/platform CI; docs-only changes
    need evidence/link/integrity review. Solo validation is not independent review.

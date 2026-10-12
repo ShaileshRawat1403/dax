@@ -15,7 +15,8 @@ tags:
 
 ## Pause and next sprint — 2026-10-12
 
-Local CLI intentionally uninstalled; published 2.0.1 and user state remain.
+Installed CLI stays at 2.0.1. Local source/cache removal requires verified private
+backup; published releases and user state remain.
 The [next-sprint backlog and context](../HANDOFF_NEXT_SPRINT_2026-10-12.md)
 prioritize deleted-directory startup UX, measured AGY latency and evidence-led
 Windows reliability, followed by API/SDK draft triage and bounded capability

@@ -24,7 +24,7 @@ Read this file first when working in `/Users/Shailesh/MYAIAGENTS/dax`.
 
 ## Current pause — 2026-10-12
 
-- Local DAX CLI and its launchers were intentionally removed; repository, data and published2.0.1 remain.
+- Keep the installed DAX 2.0.1 CLI. The maintainer requested local source/cache removal with private backup; user data and published releases remain.
 - Start future sprint work with [the dated handoff/backlog](./docs/HANDOFF_NEXT_SPRINT_2026-10-12.md). No implementation is currently in flight.
 - Historical merged checkouts were archived with user authorization; old paths may be gone. Unique refs and the dirty API/SDK checkout remain preserved. Never overwrite them.
 
