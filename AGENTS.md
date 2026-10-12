@@ -22,12 +22,18 @@ Read this file first when working in `/Users/Shailesh/MYAIAGENTS/dax`.
 - Change DAX for companion repos only when the change improves DAX as a real standalone product or a clearly intentional external interface.
 - Keep the default mental model intact: `DAX = core product`, `Picobot = ingress`, `Soothsayer = operator plane`.
 
+## Current pause — 2026-10-12
+
+- Local DAX CLI and its launchers were intentionally removed; repository, data and published2.0.1 remain.
+- Start future sprint work with [the dated handoff/backlog](./docs/HANDOFF_NEXT_SPRINT_2026-10-12.md). No implementation is currently in flight.
+- Historical merged checkouts were archived with user authorization; old paths may be gone. Unique refs and the dirty API/SDK checkout remain preserved. Never overwrite them.
+
 ## Current ownership — 2026-10-05
 
 - The maintainer authorized Codex to finish DAX under sole ownership; no separate Astra reviewer is active.
 - Historical reviewer acceptances below keep their bounded scope. Solo validation is not independent cross-validation.
 - Separate feature branches, exact-commit platform CI and evidence discipline remain required. Two-agent relay rules apply only when another agent is active.
-- Read [docs/DAX_STATUS.md](./docs/DAX_STATUS.md) for current candidate status. Frozen Sol/Opus worktrees remain preserved.
+- Read [docs/DAX_STATUS.md](./docs/DAX_STATUS.md) for current candidate status. Historical Sol/Opus content is preserved through published history and private retirement archives; the unmerged handover remains in place.
 
 ### Historical ownership — superseded by the sole-owner authorization above
 

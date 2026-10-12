@@ -13,6 +13,15 @@ tags:
 
 # DAX Roadmap
 
+## Pause and next sprint — 2026-10-12
+
+Local CLI intentionally uninstalled; published 2.0.1 and user state remain.
+The [next-sprint backlog and context](../HANDOFF_NEXT_SPRINT_2026-10-12.md)
+prioritize deleted-directory startup UX, measured AGY latency and evidence-led
+Windows reliability, followed by API/SDK draft triage and bounded capability
+extensions. Parallel processing remains discussion-only; aesthetics stay separate.
+No implementation or new release is scheduled by this pause.
+
 ## Published 2.0.1 patch — 2026-10-08
 
 The [2.0.1 patch](https://github.com/ShaileshRawat1403/dax/releases/tag/v2.0.1)

@@ -1,5 +1,14 @@
 # DAX current ownership and release work
 
+## Paused; local CLI removed — 2026-10-12
+
+At the maintainer's request the local DAX executable and its DAX-only launchers
+were removed; fresh zsh resolves none of them. Published v2.0.1, repository,
+credentials, sessions, runtimes and preserved unfinished work remain intact.
+No processes or other projects were changed. Read
+[the next-sprint handoff and prioritized backlog](HANDOFF_NEXT_SPRINT_2026-10-12.md)
+before resuming. Earlier installation statements below are historical.
+
 ## Published and installed 2.0.1 — 2026-10-08
 
 [DAX 2.0.1](https://github.com/ShaileshRawat1403/dax/releases/tag/v2.0.1) is
