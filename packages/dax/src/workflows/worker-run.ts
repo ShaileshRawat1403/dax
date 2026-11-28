@@ -401,27 +401,46 @@ export class WorkerRunWorkflow {
 
   /**
    * Release this run's pins after a failure, but only when the run's event log
-   * shows that no approval request was durably recorded. A recorded request
-   * means the change was presented, so its pins stay. If the log cannot be read
-   * the outcome is uncertain and the pins also stay, for recovery. Release
-   * failures are logged; those pins are then left for an explicit action.
+   * proves no approval request was durably recorded. A pinned run always has a
+   * log holding its capture (mutation_recorded with the pinned base and tree,
+   * written before pinning), so that event is required as evidence the log is
+   * the real, complete one. A missing or empty log (a missing journal reads as
+   * empty), a log without that capture, a log that cannot be read, or a log
+   * with an approval request: in every such case the pins stay, for recovery,
+   * and the reason is logged. Release failures are logged too; those pins are
+   * then left for an explicit action.
    */
   private async releasePins(): Promise<void> {
     const pinned = this.pinned
     if (!pinned) return
     this.pinned = null
-    let approvalRecorded: boolean
-    try {
-      approvalRecorded = (await readRunEvents(this.runId)).some((event) => event.type === "approval_requested")
-    } catch (error) {
-      log.error("worker_run kept pins: could not read the run's events to rule out an approval request", {
+    const keep = (reason: string, error?: unknown) =>
+      log.error(`worker_run kept pins: ${reason}`, {
         runId: this.runId,
-        error: error instanceof Error ? error.message : String(error),
+        ...(error === undefined ? {} : { error: error instanceof Error ? error.message : String(error) }),
       })
+    let events: Awaited<ReturnType<typeof readRunEvents>>
+    try {
+      events = await readRunEvents(this.runId)
+    } catch (error) {
+      keep("could not read the run's events to rule out an approval request", error)
       return
     }
-    if (approvalRecorded) {
-      log.warn("worker_run kept pins: an approval request was recorded before the failure", { runId: this.runId })
+    const captureRecorded = events.some((event) => {
+      if (event.type !== "mutation_recorded") return false
+      const snapshot = (event.payload as { snapshot?: ApprovalSnapshot }).snapshot
+      return snapshot?.baseCommit === pinned.snapshot.baseCommit && snapshot.tree === pinned.snapshot.tree
+    })
+    if (!captureRecorded) {
+      keep(
+        events.length === 0
+          ? "the run's event log is missing or empty, so it cannot rule out an approval request"
+          : "the run's event log does not hold the pinned capture, so it cannot rule out an approval request",
+      )
+      return
+    }
+    if (events.some((event) => event.type === "approval_requested")) {
+      keep("an approval request was recorded before the failure")
       return
     }
     await WorkerRunEffects.current.releasePins(pinned.repoPath, this.runId, pinned.snapshot).catch((error: unknown) => {

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "b
 import os from "os"
 import path from "path"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs"
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs"
 import { WorkerRunEffects, WorkerRunWorkflow } from "./worker-run"
 import { createWorkflow } from "./registry"
 import { Instance } from "@/project/instance"
@@ -552,6 +552,59 @@ describe("worker_run pins across failures", () => {
         contract: run,
         directory: workspace,
       })
+      expect(result.state?.status).toBe("failed")
+      expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+      expect(pins(repo, run.runId)).toContain("/reviewed ")
+      expect(pins(repo, run.runId)).toContain("/base ")
+    } finally {
+      createDraft.mockRestore()
+      read.mockRestore()
+    }
+  })
+
+  test("pins stay when the run's journal is missing at release time", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    // Find this run's real journal file under the test home.
+    const journalFile = () => {
+      const found = Array.from(
+        new Bun.Glob(`**/run_events/*/${run.runId}/events.json*`).scanSync({
+          cwd: testHome,
+          absolute: true,
+          dot: true,
+        }),
+      )
+      return found.find((file) => !file.endsWith(".tmp")) ?? null
+    }
+    let moved: { from: string; to: string } | null = null
+    const createDraft = spyOn(RunLifecycle, "createDraft").mockImplementationOnce(async () => {
+      // The journal disappears, then the draft save fails.
+      const from = journalFile()!
+      moved = { from, to: `${from}.hidden` }
+      renameSync(moved.from, moved.to)
+      throw new Error("draft store unavailable")
+    })
+    const realRead = RunEventStore.readRunEvents
+    const readsWhileMissing: number[] = []
+    const read = spyOn(RunEventStore, "readRunEvents").mockImplementation(async (...args) => {
+      const events = await realRead(...args)
+      if (moved && args[0] === run.runId) {
+        // This is the real read of the missing journal: no mock of its result.
+        readsWhileMissing.push(events.length)
+        renameSync(moved.to, moved.from)
+        moved = null
+      }
+      return events
+    })
+    WorkerRunEffects.set(workerWithOneFile())
+    try {
+      const result = await runWorkflowAndCaptureEvents({
+        workflowClass: "worker_run",
+        contract: run,
+        directory: workspace,
+      })
+      // The real journal read an absent file as an empty log.
+      expect(readsWhileMissing).toEqual([0])
       expect(result.state?.status).toBe("failed")
       expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
       expect(pins(repo, run.runId)).toContain("/reviewed ")
