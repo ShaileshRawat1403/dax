@@ -2,6 +2,7 @@ import { Log } from "@/util/log"
 import { RunLifecycle } from "@/state/run-lifecycle"
 import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { appendEventOnly } from "@/state/events/event-transitions"
+import { readRunEvents } from "@/state/events/run-event-store"
 import type { WorkflowContext, WorkflowExecutionResult, WorkflowStepResult } from "./types"
 import { Identifier } from "@/id/id"
 import { createMutationReceipt } from "@/sdlc/mutation-receipt"
@@ -399,14 +400,30 @@ export class WorkerRunWorkflow {
   private pinned: { repoPath: string; snapshot: ApprovalSnapshot } | null = null
 
   /**
-   * Release this run's pins when the run fails after pinning but before its
-   * change was presented (draft and approval request recorded). Failures are
-   * logged; the pins are then left for an explicit action.
+   * Release this run's pins after a failure, but only when the run's event log
+   * shows that no approval request was durably recorded. A recorded request
+   * means the change was presented, so its pins stay. If the log cannot be read
+   * the outcome is uncertain and the pins also stay, for recovery. Release
+   * failures are logged; those pins are then left for an explicit action.
    */
   private async releasePins(): Promise<void> {
     const pinned = this.pinned
     if (!pinned) return
     this.pinned = null
+    let approvalRecorded: boolean
+    try {
+      approvalRecorded = (await readRunEvents(this.runId)).some((event) => event.type === "approval_requested")
+    } catch (error) {
+      log.error("worker_run kept pins: could not read the run's events to rule out an approval request", {
+        runId: this.runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return
+    }
+    if (approvalRecorded) {
+      log.warn("worker_run kept pins: an approval request was recorded before the failure", { runId: this.runId })
+      return
+    }
     await WorkerRunEffects.current.releasePins(pinned.repoPath, this.runId, pinned.snapshot).catch((error: unknown) => {
       log.error("worker_run pin release failed", {
         runId: this.runId,

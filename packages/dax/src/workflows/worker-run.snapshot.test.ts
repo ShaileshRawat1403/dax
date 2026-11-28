@@ -10,6 +10,7 @@ import { WorkerRunEffects, WorkerRunWorkflow } from "./worker-run"
 import { createWorkflow } from "./registry"
 import { Instance } from "@/project/instance"
 import { RunLifecycle } from "@/state/run-lifecycle"
+import * as RunEventStore from "@/state/events/run-event-store"
 import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { cleanupHarnessRuns, firstEventByType, runWorkflowAndCaptureEvents } from "./workflow-event-harness"
 import { ExecutionContract } from "@/execution/execution-contract"
@@ -68,9 +69,9 @@ function newRepo(): string {
   return repo
 }
 
-function policy(): RuntimePolicy {
+function policy(targetFiles: string[] = ["src/**"]): RuntimePolicy {
   return {
-    scope: { targetFiles: ["src/**"], targetSubsystems: [], avoidAreas: [] },
+    scope: { targetFiles, targetSubsystems: [], avoidAreas: [] },
     budgets: { maxFilesTouched: 12, maxMutatingCommands: 6, maxApprovalRequests: 4, maxRepeatedFailures: 3 },
     postconditions: { verificationRequired: true, validationPlan: [], validationCommands: ["bun test"] },
     sensitivity: { sensitivePatterns: [], forbiddenPatterns: [] },
@@ -82,7 +83,7 @@ function policy(): RuntimePolicy {
   }
 }
 
-function contract(repoPath: string) {
+function contract(repoPath: string, targetFiles?: string[]) {
   const runId = `run_snapshot_${randomUUID().replace(/-/g, "").slice(0, 12)}`
   return ExecutionContract.parse({
     schemaVersion: "v1",
@@ -100,7 +101,7 @@ function contract(repoPath: string) {
     providerHint: "worker:codex",
     repoPath,
     createdAt: new Date().toISOString(),
-    runtimePolicy: policy(),
+    runtimePolicy: policy(targetFiles),
   })
 }
 
@@ -407,6 +408,35 @@ describe("worker_run review patch encoding", () => {
   })
 })
 
+describe("worker_run file names with a leading U+FEFF", () => {
+  test("a.txt and \\uFEFFa.txt in the same change are recorded as two distinct paths", async () => {
+    const repo = newRepo()
+    const run = contract(repo, ["*.txt", "src/**"])
+    WorkerRunEffects.set({
+      async runWorker(_invocation, cwd) {
+        writeFileSync(path.join(cwd, "a.txt"), "plain name\n")
+        writeFileSync(path.join(cwd, "\uFEFFa.txt"), "name starts with U+FEFF\n")
+        return workerResult
+      },
+      runVerification: async (check) => passed(check),
+    })
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+
+    expect(result.state?.status).toBe("waiting_approval")
+    const recorded = (firstEventByType(result.events, "mutation_recorded")!.payload as { changedPaths: string[] })
+      .changedPaths
+    expect([...recorded].sort()).toEqual(["a.txt", "\uFEFFa.txt"].sort())
+    expect(new Set(recorded).size).toBe(2)
+    const snapshot = recordedSnapshot(result.events)!
+    const draft = (firstEventByType(result.events, "draft_created")!.payload as { content: string }).content
+    expect(rebuild(repo, snapshot.baseCommit, draft)).toBe(snapshot.tree)
+  })
+})
+
 describe("worker_run pins across failures", () => {
   function workerWithOneFile() {
     return {
@@ -465,6 +495,70 @@ describe("worker_run pins across failures", () => {
       expect(pins(repo, run.runId)).toBe("")
     } finally {
       create.mockRestore()
+    }
+  })
+
+  test("an approval request recorded before a later failure keeps the request and both pins", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set(workerWithOneFile())
+    // The real approval request is written; the operation right after it fails.
+    const completeStep = RunLifecycle.completeStep.bind(RunLifecycle)
+    const spy = spyOn(RunLifecycle, "completeStep").mockImplementation(async (runId, stepId, outputs) => {
+      if (outputs?.some((output) => output.startsWith("apr_"))) throw new Error("step store unavailable")
+      return completeStep(runId, stepId, outputs)
+    })
+    try {
+      const result = await runWorkflowAndCaptureEvents({
+        workflowClass: "worker_run",
+        contract: run,
+        directory: workspace,
+      })
+      const requested = firstEventByType(result.events, "approval_requested")
+      expect(requested).toBeDefined()
+      expect(result.result.success).toBeFalse()
+      const snapshot = recordedSnapshot(result.events)!
+      expect(pins(repo, run.runId).split("\n").sort()).toEqual(
+        [
+          `refs/dax/runs/${run.runId}/base ${snapshot.baseCommit} commit`,
+          `refs/dax/runs/${run.runId}/reviewed ${snapshot.tree} tree`,
+        ].sort(),
+      )
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test("pins stay when the run's events cannot be read to rule out an approval request", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    let armed = false
+    const createDraft = spyOn(RunLifecycle, "createDraft").mockImplementationOnce(async () => {
+      armed = true
+      throw new Error("draft store unavailable")
+    })
+    const readRunEvents = RunEventStore.readRunEvents
+    const read = spyOn(RunEventStore, "readRunEvents").mockImplementation(async (...args) => {
+      if (armed) {
+        armed = false
+        throw new Error("event log unreadable")
+      }
+      return readRunEvents(...args)
+    })
+    WorkerRunEffects.set(workerWithOneFile())
+    try {
+      const result = await runWorkflowAndCaptureEvents({
+        workflowClass: "worker_run",
+        contract: run,
+        directory: workspace,
+      })
+      expect(result.state?.status).toBe("failed")
+      expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+      expect(pins(repo, run.runId)).toContain("/reviewed ")
+      expect(pins(repo, run.runId)).toContain("/base ")
+    } finally {
+      createDraft.mockRestore()
+      read.mockRestore()
     }
   })
 

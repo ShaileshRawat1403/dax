@@ -42,7 +42,9 @@ export class SnapshotRefusal extends Error {
   }
 }
 
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true })
+// ignoreBOM keeps a leading U+FEFF: by default TextDecoder drops it, which would
+// make "\uFEFFa.txt" and "a.txt" decode to the same path.
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 /** Text from git bytes, or null when the bytes are not valid UTF-8. Never substitutes characters. */
 function utf8OrNull(bytes: Uint8Array): string | null {

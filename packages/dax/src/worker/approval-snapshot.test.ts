@@ -117,4 +117,18 @@ describe("approval snapshot", () => {
       forgetCheckoutGit(checkout)
     }
   })
+
+  test("a leading U+FEFF in a file name is kept, so it stays distinct from the same name without it", async () => {
+    const { checkout } = await recordedCheckout("bom", "run_bom")
+    try {
+      writeFileSync(join(checkout, "b.txt"), "plain\n")
+      writeFileSync(join(checkout, "\uFEFFb.txt"), "with U+FEFF\n")
+      const snapshot = await captureSnapshot(checkout)
+      const { changedPaths } = await renderSnapshot(checkout, snapshot)
+      expect([...changedPaths].sort()).toEqual(["b.txt", "\uFEFFb.txt"].sort())
+      expect(changedPaths.find((name) => name.startsWith("\uFEFF"))?.codePointAt(0)).toBe(0xfeff)
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
+  })
 })
