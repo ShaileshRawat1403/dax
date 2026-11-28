@@ -402,6 +402,7 @@ export const WorkerCommand = cmd({
                   UI.println(`List approvals: dax approvals --session ${created.runId}`)
                 }
                 UI.println(`Inspect the run: dax session show ${created.runId}`)
+                UI.println(`After approving, create a local branch with: dax worker branch ${created.runId}`)
                 return
               }
               if (["completed", "failed", "cancelled"].includes(snapshot.status)) {
@@ -418,6 +419,50 @@ export const WorkerCommand = cmd({
                 return
               }
               await Bun.sleep(1000)
+            }
+          })
+        },
+      )
+      .command(
+        "branch <run>",
+        "create a local branch holding an approved worker run's reviewed change",
+        (y: Argv) =>
+          y
+            .positional("run", { describe: "run id of an approved worker run", type: "string", demandOption: true })
+            .option("name", { describe: "branch name (default: dax/<short run id>-<task>)", type: "string" })
+            .option("json", { describe: "output machine-readable JSON", type: "boolean", default: false }),
+        async (args) => {
+          await bootstrap(process.cwd(), async () => {
+            const { createWorkerBranch, WorkerBranchRefusal } = await import("../../worker/worker-branch")
+            try {
+              const result = await createWorkerBranch({
+                runId: String(args.run),
+                name: typeof args.name === "string" ? args.name : undefined,
+              })
+              if (args.json) {
+                process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+                return
+              }
+              UI.println(
+                result.status === "created"
+                  ? `Created branch ${result.branch} at ${result.commit.slice(0, 12)} from base ${result.baseCommit.slice(0, 12)}.`
+                  : `Branch ${result.branch} already holds this run's reviewed change (${result.commit.slice(0, 12)}). Nothing changed.`,
+              )
+              UI.println("Your checked-out branch, staging area and files were not changed.")
+              UI.println(`Review it with: git diff ${result.baseCommit.slice(0, 12)} ${result.branch}`)
+              UI.println(`Merge it with:  git merge ${result.branch}`)
+              if (result.pinWarning) UI.println(result.pinWarning)
+            } catch (error) {
+              if (error instanceof WorkerBranchRefusal) {
+                if (args.json) {
+                  process.stdout.write(JSON.stringify({ refused: error.code, message: error.message }, null, 2) + "\n")
+                } else {
+                  UI.error(error.message)
+                }
+                process.exitCode = 1
+                return
+              }
+              throw error
             }
           })
         },
