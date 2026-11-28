@@ -21,7 +21,12 @@ import type { WorkerInvocation } from "@/worker/worker-adapter"
 import type { RuntimePolicy } from "@/execution/execution-contract"
 import { verifyWorkerPatch } from "@/worker/worker-verification"
 import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
-import { runSandboxedCommand, runSandboxedWorkerCheck } from "@/worker/worker-sandbox"
+import {
+  registerTrustedCheckout,
+  runSandboxedCommand,
+  runSandboxedWorkerCheck,
+  unregisterTrustedCheckout,
+} from "@/worker/worker-sandbox"
 import { startEgressProxy } from "@/worker/egress-proxy"
 import { z } from "zod"
 import { discoverAntigravityModels, requireAntigravityModel } from "@/worker/antigravity-models"
@@ -102,6 +107,17 @@ const defaultEffects: WorkerRunEffectsShape = {
   async createCheckout(repoPath, runId) {
     const root = path.join(repoPath, ".dax", "worker-checkouts")
     const checkoutPath = path.join(root, runId)
+    // Resolve the shared git dir from the user's repository before any worker
+    // runs. Sandbox plans mount it from this record, never from the checkout's
+    // `.git` file, which the worker can rewrite.
+    const commonDir = Bun.spawn(["git", "-C", repoPath, "rev-parse", "--git-common-dir"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await commonDir.exited) !== 0) {
+      throw new Error(`git rev-parse --git-common-dir failed: ${await new Response(commonDir.stderr).text()}`)
+    }
+    const gitCommonDir = path.resolve(repoPath, (await new Response(commonDir.stdout).text()).trim())
     await mkdir(root, { recursive: true })
     const add = Bun.spawn(["git", "-C", repoPath, "worktree", "add", "--detach", checkoutPath, "HEAD"], {
       stdout: "pipe",
@@ -110,9 +126,11 @@ const defaultEffects: WorkerRunEffectsShape = {
     if ((await add.exited) !== 0) {
       throw new Error(`git worktree add failed: ${await new Response(add.stderr).text()}`)
     }
+    registerTrustedCheckout(checkoutPath, gitCommonDir)
     return {
       path: checkoutPath,
       async cleanup() {
+        unregisterTrustedCheckout(checkoutPath)
         const rm = Bun.spawn(["git", "-C", repoPath, "worktree", "remove", "--force", checkoutPath], {
           stdout: "pipe",
           stderr: "pipe",

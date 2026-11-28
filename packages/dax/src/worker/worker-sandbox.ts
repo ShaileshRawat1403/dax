@@ -1,6 +1,6 @@
 import os from "node:os"
-import { basename, dirname, join, posix, resolve } from "node:path"
-import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
+import { basename, dirname, join, posix } from "node:path"
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
 import { Shell } from "@/shell/shell"
 import {
@@ -24,7 +24,11 @@ export type WorkerSandboxPlan = {
  * missing tool needs installing, but an installed tool that fails its probe
  * needs the host fixed, and telling that user to install it again is wrong.
  */
-export type WorkerSandboxUnavailableCause = "unsupported_platform" | "provider_missing" | "probe_failed"
+export type WorkerSandboxUnavailableCause =
+  | "unsupported_platform"
+  | "provider_missing"
+  | "probe_failed"
+  | "inspection_failed"
 
 export type WorkerSandboxCheck =
   | { available: true; provider: WorkerSandboxProvider; summary: string }
@@ -37,6 +41,27 @@ class WorkerSandboxUnavailableError extends Error {
   ) {
     super(message)
   }
+}
+
+/** A path that does not exist, or whose parent is not a folder, so it cannot exist. */
+function isMissingPathError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+  return code === "ENOENT" || code === "ENOTDIR"
+}
+
+/**
+ * Any other error while checking a path DAX must hide (permission denied, a
+ * symlink loop, an I/O error) means DAX cannot tell whether a secret is there.
+ * Treating that as "missing" would quietly drop the mask, so the sandbox
+ * refuses to start instead.
+ */
+function inspectionFailure(path: string, error: unknown): WorkerSandboxUnavailableError {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error"
+  const detail = error instanceof Error ? error.message : String(error)
+  return new WorkerSandboxUnavailableError(
+    "inspection_failed",
+    `DAX could not check ${path} (${code}) while deciding what to hide from the worker: ${detail}`,
+  )
 }
 
 type Platform = "darwin" | "linux" | "win32" | string
@@ -59,7 +84,7 @@ function escapeSeatbelt(value: string): string {
  * `/var/folders/.../T` form failed mkdir under it with EPERM while allowing
  * the resolved `/private/var/folders/.../T` form succeeded.
  */
-function resolvedSubpath(value: string): string {
+function resolvedSubpath(value: string, options: { strict?: boolean } = {}): string {
   // A simulated macOS plan on Windows must keep POSIX paths verbatim.
   if (process.platform === "win32") return value
   let current = value
@@ -67,7 +92,10 @@ function resolvedSubpath(value: string): string {
   for (;;) {
     try {
       return join(realpathSync(current), ...tail)
-    } catch {
+    } catch (error) {
+      // Strict mode is for credential denies: only a missing path may fall
+      // back to an ancestor; anything else must not weaken the deny.
+      if (options.strict && !isMissingPathError(error)) throw inspectionFailure(current, error)
       const parent = dirname(current)
       if (parent === current) return value
       tail.unshift(basename(current))
@@ -127,12 +155,14 @@ export function sensitiveReadPaths(home: string = os.homedir()): SensitiveReadPa
 export type HostPathInfo = { kind: "dir" | "file"; realPath: string }
 export type InspectHostPath = (path: string) => HostPathInfo | null
 
+/** Null only when the path does not exist; any other error stops the sandbox. */
 export function inspectHostPath(path: string): HostPathInfo | null {
   try {
     const stat = statSync(path)
     return { kind: stat.isDirectory() ? "dir" : "file", realPath: realpathSync(path) }
-  } catch {
-    return null
+  } catch (error) {
+    if (isMissingPathError(error)) return null
+    throw inspectionFailure(path, error)
   }
 }
 
@@ -140,24 +170,36 @@ export function inspectHostPath(path: string): HostPathInfo | null {
 export type HostDirEntry = { name: string; kind: "dir" | "symlink" | "other"; target?: string }
 export type ListHostDir = (dir: string) => HostDirEntry[] | null
 
+/**
+ * Null when the folder does not exist or is not a folder. Any other error
+ * stops the sandbox: a folder DAX cannot list cannot be rebuilt, and falling
+ * back to the plain root bind would quietly expose stores created mid-run.
+ */
 export function listHostDir(dir: string): HostDirEntry[] | null {
   try {
     if (!lstatSync(dir).isDirectory()) return null
+  } catch (error) {
+    if (isMissingPathError(error)) return null
+    throw inspectionFailure(dir, error)
+  }
+  try {
     return readdirSync(dir, { withFileTypes: true }).map((entry) => {
       if (entry.isSymbolicLink())
         return { name: entry.name, kind: "symlink", target: readlinkSync(join(dir, entry.name)) }
       return { name: entry.name, kind: entry.isDirectory() ? "dir" : "other" }
     })
-  } catch {
-    return null
+  } catch (error) {
+    throw inspectionFailure(dir, error)
   }
 }
 
+/** The real path, or the path itself when it does not exist yet. */
 function realOrSelf(path: string): string {
   try {
     return realpathSync(path)
-  } catch {
-    return path
+  } catch (error) {
+    if (isMissingPathError(error)) return path
+    throw inspectionFailure(path, error)
   }
 }
 
@@ -262,30 +304,31 @@ export function linuxSecretMasks(
 }
 
 /**
- * The shared git dir of a linked worktree, when it lives under /tmp.
+ * The shared git dir of each checkout DAX created, as DAX resolved it from the
+ * user's repository before any worker ran.
  *
- * The sandbox gives the worker a private, empty /tmp. A checkout under /tmp is
- * bound back in explicitly, but a worktree's `.git` file points at the main
- * repository's git dir, which would stay hidden and leave git unusable inside
- * the checkout. Binding that dir read-only restores what a checkout anywhere
- * else already sees through the read-only host bind.
+ * A linked worktree's `.git` file points at that dir. The file sits inside the
+ * checkout, so the worker can rewrite it, and a plan that read it would mount
+ * whatever the worker named, in the worker stage or in the verification stage
+ * that runs after it. Mounts come only from this registry instead, keyed by the
+ * checkout's real path and filled by the code that creates checkouts.
+ *
+ * The dir is bound read-only in every stage. Under the private /tmp it would
+ * otherwise be hidden and git would not work inside the checkout; elsewhere the
+ * bind is redundant but keeps one rule for every location.
  */
-export function tmpGitCommonDir(cwd: string): string | null {
-  try {
-    const pointer = readFileSync(join(cwd, ".git"), "utf8").match(/^gitdir:\s*(.+)$/m)
-    if (!pointer) return null
-    const gitDir = resolve(cwd, pointer[1].trim())
-    let commonDir = gitDir
-    try {
-      commonDir = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim())
-    } catch {
-      // No commondir file: the gitdir itself is the shared dir.
-    }
-    const real = realpathSync(commonDir)
-    return real === "/tmp" || real.startsWith("/tmp/") ? real : null
-  } catch {
-    return null
-  }
+const trustedCheckoutGitDirs = new Map<string, string>()
+
+export function registerTrustedCheckout(checkoutPath: string, gitCommonDir: string): void {
+  trustedCheckoutGitDirs.set(realOrSelf(checkoutPath), realOrSelf(gitCommonDir))
+}
+
+export function unregisterTrustedCheckout(checkoutPath: string): void {
+  trustedCheckoutGitDirs.delete(realOrSelf(checkoutPath))
+}
+
+export function trustedCheckoutGitDir(checkoutPath: string): string | undefined {
+  return trustedCheckoutGitDirs.get(realOrSelf(checkoutPath))
 }
 
 function macProfile(
@@ -309,7 +352,9 @@ function macProfile(
   // matches the symlink-resolved path (see resolvedSubpath), so a store that
   // is a symlink, or sits under one, is denied at its resolved location too.
   // The lexical rule stays: it also covers a store created after the run starts.
-  const secretDenies = [...new Set(sensitive.flatMap((entry) => [entry.path, resolvedSubpath(entry.path)]))]
+  const secretDenies = [
+    ...new Set(sensitive.flatMap((entry) => [entry.path, resolvedSubpath(entry.path, { strict: true })])),
+  ]
     .map((path) => `(deny file-read* (subpath "${escapeSeatbelt(path)}"))`)
     .join("\n")
 
@@ -390,7 +435,7 @@ export function buildWorkerSandboxPlan(input: {
       const real = realOrSelf(path)
       return ["--bind-try", real, real]
     })
-    const gitCommonDir = tmpGitCommonDir(cwd)
+    const gitCommonDir = trustedCheckoutGitDir(cwd)
     return {
       provider: "bwrap",
       command: [
@@ -454,6 +499,9 @@ function probeSandbox(plan: WorkerSandboxPlan): { exitCode: number; stderr?: str
  * behind this same capability contract.
  */
 export function isolationRemedy(platform: Platform, cause: WorkerSandboxUnavailableCause = "provider_missing"): string {
+  if (cause === "inspection_failed") {
+    return "DAX could not check a credential path (named above), so it will not start a worker it cannot fully isolate. Fix that path's permissions or remove it, then rerun `dax doctor`."
+  }
   if (platform === "win32") {
     return "Run DAX inside WSL2 (`wsl --install`), where governed workers are isolated with bubblewrap automatically. Native Windows isolation is not yet supported."
   }
@@ -473,7 +521,15 @@ export function isolationRemedy(platform: Platform, cause: WorkerSandboxUnavaila
 }
 
 export function checkWorkerSandbox(
-  input: { platform?: Platform; which?: Which; probe?: Probe } = {},
+  input: {
+    platform?: Platform
+    which?: Which
+    probe?: Probe
+    /** Host inspection seams, so tests never read the machine's real home. */
+    home?: string
+    inspectPath?: InspectHostPath
+    listDir?: ListHostDir
+  } = {},
 ): WorkerSandboxCheck {
   const platform = input.platform ?? process.platform
   let plan: WorkerSandboxPlan
@@ -484,9 +540,15 @@ export function checkWorkerSandbox(
       network: "none",
       platform: input.platform,
       which: input.which,
+      home: input.home,
+      inspectPath: input.inspectPath,
+      listDir: input.listDir,
     })
   } catch (error) {
-    const cause = error instanceof WorkerSandboxUnavailableError ? error.unavailableCause : "unsupported_platform"
+    // Planning fails for a known cause, or else while reading the host (an
+    // injected or unexpected inspection error); never report the latter as an
+    // unsupported platform.
+    const cause = error instanceof WorkerSandboxUnavailableError ? error.unavailableCause : "inspection_failed"
     return {
       available: false,
       cause,

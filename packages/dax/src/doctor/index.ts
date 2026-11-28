@@ -422,6 +422,7 @@ const WORKER_UNAVAILABLE_SUMMARY: Record<WorkerSandboxUnavailableCause, string> 
   unsupported_platform: "this platform has no supported isolation provider",
   provider_missing: "the isolation tool is not installed",
   probe_failed: "the isolation tool is installed but failed its probe",
+  inspection_failed: "DAX could not check a credential path it must hide",
 }
 
 export function workerSectionFromCheck(check: WorkerSandboxCheck): DoctorSection {

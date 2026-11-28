@@ -1,8 +1,17 @@
+// Load the workflow registry first: entering through worker-run alone hits an
+// existing circular import (registry -> worker-run).
+import "@/workflows/registry"
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
-import { join } from "node:path"
-import { buildWorkerSandboxPlan } from "./worker-sandbox"
+import { dirname, join, resolve } from "node:path"
+import { WorkerRunEffects } from "@/workflows/worker-run"
+import type { CheckDefinition } from "@/sdlc/check-types"
+import {
+  buildWorkerSandboxPlan,
+  registerTrustedCheckout,
+  runSandboxedCommand,
+  runSandboxedWorkerCheck,
+} from "./worker-sandbox"
 
 /**
  * Real-bubblewrap coverage for Linux worker startup.
@@ -62,6 +71,14 @@ function git(repo: string, ...args: string[]) {
     stderr: "pipe",
   })
   if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`)
+  return result.stdout.toString().trim()
+}
+
+/** Add a linked worktree and record its git dir the way createCheckout does. */
+function addTrustedCheckout(repo: string, checkout: string) {
+  const commonDir = resolve(repo, git(repo, "rev-parse", "--git-common-dir"))
+  git(repo, "worktree", "add", "-q", "--detach", checkout, "HEAD")
+  registerTrustedCheckout(checkout, commonDir)
 }
 
 /** A repo with one commit and a DAX-style linked worktree checkout. */
@@ -73,7 +90,7 @@ function repoWithCheckout(underTmp: boolean) {
   git(repo, "commit", "-q", "-m", "init")
   const checkout = join(repo, ".dax", "worker-checkouts", "run")
   mkdirSync(join(repo, ".dax", "worker-checkouts"), { recursive: true })
-  git(repo, "worktree", "add", "-q", "--detach", checkout, "HEAD")
+  addTrustedCheckout(repo, checkout)
   return checkout
 }
 
@@ -87,7 +104,7 @@ function repoWithCheckoutIn(parent: string) {
   git(repo, "commit", "-q", "-m", "init")
   const checkout = join(repo, ".dax", "worker-checkouts", "run")
   mkdirSync(dirname(checkout), { recursive: true })
-  git(repo, "worktree", "add", "-q", "--detach", checkout, "HEAD")
+  addTrustedCheckout(repo, checkout)
   return checkout
 }
 
@@ -250,5 +267,110 @@ console.log(JSON.stringify(checkWorkerSandbox()))`
     expect(result.exitCode).toBe(0)
     expect(result.output).toContain("out.txt")
     expect(result.output).not.toContain("SECRET-")
+  })
+
+  test("a worker cannot redirect the git dir mounted for itself or for verification", async () => {
+    const home = scratch(false, "dax-home-")
+    const repo = scratch(true, "dax-repo-")
+    git(repo, "init", "-q")
+    writeFileSync(join(repo, "README.md"), "hello\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    // A host folder under /tmp the worker must never see: the private /tmp
+    // hides it unless a plan chooses to mount it.
+    const target = scratch(true, "dax-host-gitdir-")
+    writeFileSync(join(target, "commondir"), ".\n")
+    writeFileSync(join(target, "HOST-ONLY"), "SECRET-HOST-TMP\n")
+
+    // The production checkout path records the trusted git dir.
+    const checkout = await WorkerRunEffects.current.createCheckout(repo, "run-hostile")
+    try {
+      const env = { PATH: process.env.PATH, HOME: home }
+      // Worker stage: git works through the trusted mount, then the worker
+      // points the checkout's .git file at the host folder.
+      const worker = await runSandboxedCommand({
+        command: ["sh", "-c", `git status --short && echo WORKER-GIT-OK; printf 'gitdir: ${target}\\n' > .git`],
+        cwd: checkout.path,
+        env,
+        timeoutMs: 10_000,
+        network: "none",
+      })
+      expect(worker.stdout + worker.stderr).toContain("WORKER-GIT-OK")
+
+      // Worker stage again, and the verification stage: neither may now mount
+      // the folder the rewritten .git file names.
+      const again = await runSandboxedCommand({
+        command: ["sh", "-c", `cat ${target}/HOST-ONLY 2>&1; ls ${target} 2>&1; echo DONE`],
+        cwd: checkout.path,
+        env,
+        timeoutMs: 10_000,
+        network: "none",
+      })
+      expect(again.stdout).toContain("DONE")
+      expect(again.stdout + again.stderr).not.toContain("SECRET-HOST-TMP")
+
+      const check: CheckDefinition = {
+        id: "hostile-gitdir",
+        kind: "test",
+        label: "hostile gitdir",
+        command: "sh",
+        args: ["-c", `cat ${target}/HOST-ONLY 2>&1; ls ${target} 2>&1; echo VERIFY-DONE`],
+        cwd: checkout.path,
+        required: true,
+        timeoutMs: 10_000,
+        risk: "low",
+      }
+      const verification = await runSandboxedWorkerCheck(check)
+      expect(verification.stdoutPreview).toContain("VERIFY-DONE")
+      expect(verification.stdoutPreview + verification.stderrPreview).not.toContain("SECRET-HOST-TMP")
+    } finally {
+      await checkout.cleanup()
+    }
+  })
+
+  test("the verification stage gets the trusted git dir for a checkout under /tmp", async () => {
+    const repo = scratch(true, "dax-repo-")
+    git(repo, "init", "-q")
+    writeFileSync(join(repo, "README.md"), "hello\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    const checkout = await WorkerRunEffects.current.createCheckout(repo, "run-verify")
+    try {
+      writeFileSync(join(checkout.path, "new.txt"), "x\n")
+      const verification = await runSandboxedWorkerCheck({
+        id: "git-status",
+        kind: "test",
+        label: "git status",
+        command: "git",
+        args: ["status", "--short"],
+        cwd: checkout.path,
+        required: true,
+        timeoutMs: 10_000,
+        risk: "low",
+      })
+      expect(verification.status).toBe("passed")
+      expect(verification.stdoutPreview).toContain("new.txt")
+    } finally {
+      await checkout.cleanup()
+    }
+  })
+
+  test("refuses to start, naming the path, when a credential path cannot be inspected", () => {
+    const home = scratch(false, "dax-home-")
+    symlinkSync(join(home, ".aws-loop"), join(home, ".aws"))
+    symlinkSync(join(home, ".aws"), join(home, ".aws-loop"))
+    const checkout = repoWithCheckout(false)
+    const script = `import { checkWorkerSandbox } from ${JSON.stringify(join(import.meta.dir, "worker-sandbox.ts"))}
+console.log(JSON.stringify(checkWorkerSandbox()))`
+    const result = Bun.spawnSync([process.execPath, "-e", script], {
+      cwd: checkout,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { PATH: process.env.PATH, HOME: home },
+    })
+    const check = JSON.parse(result.stdout.toString().trim() || "{}")
+    expect(check).toMatchObject({ available: false, cause: "inspection_failed" })
+    expect(check.reason).toContain(".aws")
+    expect(check.reason).toContain("ELOOP")
   })
 })

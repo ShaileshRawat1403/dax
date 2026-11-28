@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   buildWorkerSandboxPlan,
@@ -11,7 +12,10 @@ import {
   runSupervisedProcess,
   sandboxedCheckStatus,
   sensitiveReadPaths,
-  tmpGitCommonDir,
+  inspectHostPath,
+  listHostDir,
+  registerTrustedCheckout,
+  unregisterTrustedCheckout,
   type HostDirEntry,
 } from "./worker-sandbox"
 
@@ -35,8 +39,22 @@ const supervise = (script: string, timeoutMs = 5_000) =>
 // Governed workers fail closed on native Windows; these exercise the POSIX
 // process-group supervisor used by the supported macOS and Linux providers.
 const posixProcessGroupTest = test.skipIf(process.platform === "win32")
+// Symlink loops need POSIX symlinks; Windows needs extra privileges to make them.
+const posixFsTest = test.skipIf(process.platform === "win32")
 
 const found = (binary: string) => `/usr/bin/${binary}`
+
+// Linux plans are built on every CI platform. These seams keep them from
+// reading the machine's real home folder.
+// A /tmp path that does not exist on any machine running these tests, so the
+// plan never resolves it through the filesystem (on macOS /tmp is a symlink).
+const unitTmpRepo = `/tmp/dax-unit-${crypto.randomUUID()}/repo`
+
+const linuxHost = {
+  home: "/home/tester",
+  inspectPath: () => null,
+  listDir: () => null,
+}
 
 describe("worker sandbox", () => {
   test("confines macOS writes while preserving provider network", () => {
@@ -94,6 +112,7 @@ describe("worker sandbox", () => {
       command: ["codex", "exec", "task"],
       cwd: "/repo/checkout",
       network: "full",
+      ...linuxHost,
       platform: "linux",
       which: found,
     })
@@ -114,7 +133,12 @@ describe("worker sandbox", () => {
   })
 
   test("fails closed when the required provider is missing, with an install remedy", () => {
-    const result = checkWorkerSandbox({ platform: "linux", which: () => null, probe: () => ({ exitCode: 0 }) })
+    const result = checkWorkerSandbox({
+      ...linuxHost,
+      platform: "linux",
+      which: () => null,
+      probe: () => ({ exitCode: 0 }),
+    })
     expect(result.available).toBeFalse()
     if (!result.available) {
       expect(result.cause).toBe("provider_missing")
@@ -127,6 +151,7 @@ describe("worker sandbox", () => {
     const result = checkWorkerSandbox({
       platform: "darwin",
       which: found,
+      home: "/home/tester",
       probe: () => ({ exitCode: 71, stderr: "sandbox_apply: Operation not permitted" }),
     })
     expect(result.available).toBeFalse()
@@ -138,8 +163,9 @@ describe("worker sandbox", () => {
   })
 
   test("does not tell a Linux host with bwrap installed to install it again", () => {
-    const missing = checkWorkerSandbox({ platform: "linux", which: () => null })
+    const missing = checkWorkerSandbox({ ...linuxHost, platform: "linux", which: () => null })
     const failing = checkWorkerSandbox({
+      ...linuxHost,
       platform: "linux",
       which: found,
       probe: () => ({ exitCode: 1, stderr: "bwrap: setting up uid map: Permission denied" }),
@@ -156,6 +182,7 @@ describe("worker sandbox", () => {
 
   test("treats a probe that cannot be spawned as a failed probe", () => {
     const result = checkWorkerSandbox({
+      ...linuxHost,
       platform: "linux",
       which: found,
       probe: () => {
@@ -174,6 +201,7 @@ describe("worker sandbox", () => {
 
   test("reports a provider only after its isolation probe succeeds", () => {
     const result = checkWorkerSandbox({
+      ...linuxHost,
       platform: "linux",
       which: found,
       probe: () => ({ exitCode: 0 }),
@@ -217,6 +245,7 @@ describe("worker sandbox", () => {
       command: ["codex", "exec", "task"],
       cwd: "/repo/checkout",
       network: "full",
+      ...linuxHost,
       platform: "linux",
       which: found,
       home: "/home/tester",
@@ -247,6 +276,7 @@ describe("worker sandbox", () => {
       command: ["true"],
       cwd: "/repo/checkout",
       network: "none",
+      ...linuxHost,
       platform: "linux",
       which: found,
       home: "/home/tester",
@@ -277,8 +307,9 @@ describe("worker sandbox", () => {
   test("gives Linux workers a private /dev and mounts the private /tmp before the checkout", () => {
     const plan = buildWorkerSandboxPlan({
       command: ["true"],
-      cwd: "/tmp/repo/.dax/worker-checkouts/run",
+      cwd: `${unitTmpRepo}/.dax/worker-checkouts/run`,
       network: "none",
+      ...linuxHost,
       platform: "linux",
       which: found,
       inspectPath: () => null,
@@ -292,32 +323,141 @@ describe("worker sandbox", () => {
     expect(tmpIndex).toBeLessThan(bindIndex)
   })
 
-  test("binds a worktree's shared git dir read-only when it lives under /tmp", () => {
-    const repo = mkdtempSync(join("/tmp", "dax-gitdir-"))
-    try {
-      const gitDir = join(repo, ".git")
-      const checkout = join(repo, ".dax", "worker-checkouts", "run")
-      mkdirSync(join(gitDir, "worktrees", "run"), { recursive: true })
-      mkdirSync(checkout, { recursive: true })
-      writeFileSync(join(gitDir, "worktrees", "run", "commondir"), "../..\n")
-      writeFileSync(join(checkout, ".git"), `gitdir: ${join(gitDir, "worktrees", "run")}\n`)
-      const realGitDir = realpathSync(gitDir)
-      expect(tmpGitCommonDir(checkout)).toBe(realGitDir)
+  // Trusted git-dir mounts. A checkout's `.git` file is worker-writable, so
+  // plans for either stage (worker or verification) take the dir to mount only
+  // from what DAX registered when it created the checkout.
 
+  test("mounts the git dir DAX registered for a checkout read-only, before the checkout bind", () => {
+    const checkout = `${unitTmpRepo}/.dax/worker-checkouts/run`
+    registerTrustedCheckout(checkout, `${unitTmpRepo}/.git`)
+    try {
       const plan = buildWorkerSandboxPlan({
         command: ["true"],
         cwd: checkout,
         network: "none",
+        ...linuxHost,
         platform: "linux",
         which: found,
-        inspectPath: () => null,
       })
-      const idx = plan.command.indexOf(realGitDir)
-      expect(plan.command.slice(idx - 1, idx + 2)).toEqual(["--ro-bind", realGitDir, realGitDir])
+      const idx = plan.command.indexOf(`${unitTmpRepo}/.git`)
+      expect(plan.command.slice(idx - 1, idx + 2)).toEqual(["--ro-bind", `${unitTmpRepo}/.git`, `${unitTmpRepo}/.git`])
       expect(idx).toBeGreaterThan(plan.command.indexOf("/tmp"))
+      expect(idx).toBeLessThan(plan.command.indexOf("--bind"))
     } finally {
-      rmSync(repo, { recursive: true, force: true })
+      unregisterTrustedCheckout(checkout)
     }
+    const after = buildWorkerSandboxPlan({
+      command: ["true"],
+      cwd: checkout,
+      network: "none",
+      ...linuxHost,
+      platform: "linux",
+      which: found,
+    })
+    expect(after.command).not.toContain(`${unitTmpRepo}/.git`)
+  })
+
+  test("never mounts what a checkout's own .git file names", () => {
+    const root = mkdtempSync(join(tmpdir(), "dax-hostile-git-"))
+    try {
+      const checkout = join(root, "checkout")
+      const trusted = join(root, "repo.git")
+      const hostile = join(root, "elsewhere")
+      for (const dir of [checkout, trusted, hostile]) mkdirSync(dir, { recursive: true })
+      writeFileSync(join(checkout, ".git"), `gitdir: ${hostile}\n`)
+      writeFileSync(join(hostile, "commondir"), "..\n")
+      const plan = (registered: boolean) => {
+        if (registered) registerTrustedCheckout(checkout, trusted)
+        try {
+          return buildWorkerSandboxPlan({
+            command: ["true"],
+            cwd: checkout,
+            network: "none",
+            ...linuxHost,
+            platform: "linux",
+            which: found,
+          }).command
+        } finally {
+          unregisterTrustedCheckout(checkout)
+        }
+      }
+      const realHostile = realpathSync(hostile)
+      const unregistered = plan(false)
+      expect(unregistered.some((arg) => arg.startsWith(realHostile) || arg.startsWith(hostile))).toBeFalse()
+      const registered = plan(true)
+      expect(registered).toContain(realpathSync(trusted))
+      expect(registered.some((arg) => arg.startsWith(realHostile) || arg.startsWith(hostile))).toBeFalse()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  // Explicit failure. Only "does not exist" may skip a mask; any other error
+  // while inspecting what to hide stops the sandbox with a named cause.
+
+  posixFsTest("treats a missing credential path as absent and a symlink loop as a failure", () => {
+    const root = mkdtempSync(join(tmpdir(), "dax-inspect-"))
+    try {
+      writeFileSync(join(root, "plain-file"), "x")
+      symlinkSync(join(root, "loop-b"), join(root, "loop-a"))
+      symlinkSync(join(root, "loop-a"), join(root, "loop-b"))
+      expect(inspectHostPath(join(root, "missing"))).toBeNull()
+      // A path under a file cannot exist (ENOTDIR).
+      expect(inspectHostPath(join(root, "plain-file", "child"))).toBeNull()
+      expect(() => inspectHostPath(join(root, "loop-a"))).toThrow(/ELOOP/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  posixFsTest("treats a missing folder as absent and an unlistable one as a failure", () => {
+    const root = mkdtempSync(join(tmpdir(), "dax-listdir-"))
+    try {
+      writeFileSync(join(root, "plain-file"), "x")
+      symlinkSync(join(root, "loop-b"), join(root, "loop-a"))
+      symlinkSync(join(root, "loop-a"), join(root, "loop-b"))
+      expect(listHostDir(join(root, "missing"))).toBeNull()
+      expect(listHostDir(join(root, "plain-file"))).toBeNull()
+      expect(() => listHostDir(join(root, "loop-a", "inside"))).toThrow(/ELOOP/)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  posixFsTest("refuses to start when a credential path cannot be inspected", () => {
+    const root = mkdtempSync(join(tmpdir(), "dax-inspect-home-"))
+    try {
+      const home = join(root, "home")
+      mkdirSync(home)
+      // ~/.ssh is a symlink loop: DAX cannot tell whether a key is behind it.
+      symlinkSync(join(home, ".ssh-b"), join(home, ".ssh"))
+      symlinkSync(join(home, ".ssh"), join(home, ".ssh-b"))
+      for (const platform of ["linux", "darwin"] as const) {
+        const result = checkWorkerSandbox({ platform, which: found, probe: () => ({ exitCode: 0 }), home })
+        expect(result.available).toBeFalse()
+        if (!result.available) {
+          expect(result.cause).toBe("inspection_failed")
+          expect(result.reason).toContain(".ssh")
+          expect(result.remedy).toContain("credential path")
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test("reports a failing folder listing as an inspection failure, not a missing provider", () => {
+    const result = checkWorkerSandbox({
+      ...linuxHost,
+      platform: "linux",
+      which: found,
+      probe: () => ({ exitCode: 0 }),
+      listDir: () => {
+        throw new Error("EIO: i/o error, scandir '/home/tester'")
+      },
+    })
+    expect(result.available).toBeFalse()
+    if (!result.available) expect(result.cause).toBe("inspection_failed")
   })
 
   test("gives Linux workers their own /proc so host processes stay out of view", () => {
@@ -325,6 +465,7 @@ describe("worker sandbox", () => {
       command: ["true"],
       cwd: "/repo/checkout",
       network: "none",
+      ...linuxHost,
       platform: "linux",
       which: found,
       inspectPath: () => null,
@@ -400,10 +541,6 @@ describe("worker sandbox", () => {
     }
   })
 
-  test("adds no git dir bind for checkouts outside /tmp", () => {
-    expect(tmpGitCommonDir("/repo/checkout")).toBeNull()
-  })
-
   // C1 sequel: the worker's own state dir (e.g. ~/.codex) must be writable at
   // init or the CLI fails closed. These pin that the allowance reaches the
   // profile without re-opening the repo guarantee.
@@ -432,6 +569,7 @@ describe("worker sandbox", () => {
       command: ["codex", "exec", "task"],
       cwd: "/repo/checkout",
       network: "full",
+      ...linuxHost,
       platform: "linux",
       which: found,
       home: "/home/tester",
