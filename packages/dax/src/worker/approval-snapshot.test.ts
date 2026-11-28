@@ -1,0 +1,94 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { forgetCheckoutGit, recordCheckoutGit } from "./checkout-git"
+import { captureSnapshot, pinSnapshot, renderSnapshot, snapshotRefs } from "./approval-snapshot"
+
+const root = mkdtempSync(join(tmpdir(), "dax-approval-snapshot-"))
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+function git(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args])
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`)
+  return result.stdout.toString().trim()
+}
+
+async function rejection(promise: Promise<unknown>): Promise<string> {
+  return promise.then(
+    () => "resolved",
+    (error: unknown) => String(error),
+  )
+}
+
+async function recordedCheckout(name: string, runId: string) {
+  const repo = join(root, name)
+  mkdirSync(repo, { recursive: true })
+  git(repo, "init", "-q")
+  writeFileSync(join(repo, "a.txt"), "one\n")
+  git(repo, "add", "-A")
+  git(repo, "commit", "-q", "-m", "init")
+  const baseCommit = git(repo, "rev-parse", "HEAD")
+  const checkout = join(repo, ".dax", "worker-checkouts", runId)
+  git(repo, "worktree", "add", "-q", "--detach", checkout, baseCommit)
+  await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: join(repo, ".git"), baseCommit, runId })
+  return { repo, checkout, baseCommit }
+}
+
+describe("approval snapshot", () => {
+  test("only run ids that make a single safe ref component are accepted", () => {
+    expect(snapshotRefs("ses_abc-123").reviewed).toBe("refs/dax/runs/ses_abc-123/reviewed")
+    for (const bad of ["", "a/b", "..", "a.lock", "a b", "a~1", "x:y"]) expect(() => snapshotRefs(bad)).toThrow()
+  })
+
+  test("patch text does not depend on the user's diff settings", async () => {
+    const { repo, checkout } = await recordedCheckout("config", "run_config")
+    try {
+      writeFileSync(join(checkout, "a.txt"), "two\n")
+      const snapshot = await captureSnapshot(checkout)
+      const plain = await renderSnapshot(checkout, snapshot)
+      // Settings that change `git diff` output for a person at a terminal.
+      git(repo, "config", "diff.noprefix", "true")
+      git(repo, "config", "diff.mnemonicPrefix", "true")
+      git(repo, "config", "color.ui", "always")
+      git(repo, "config", "diff.external", "false")
+      git(repo, "config", "diff.txt.textconv", "tr a-z A-Z")
+      writeFileSync(join(repo, ".git", "info", "attributes"), "*.txt diff=txt\n")
+      const configured = await renderSnapshot(checkout, snapshot)
+      expect(configured).toEqual(plain)
+      expect(plain.content).toContain("--- a/a.txt\n+++ b/a.txt\n")
+      expect(plain.content).toContain("+two\n")
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
+  })
+
+  test("pinning is create-only: a retry with the same objects passes, different objects are refused", async () => {
+    const { repo, checkout, baseCommit } = await recordedCheckout("pins", "run_pins")
+    try {
+      writeFileSync(join(checkout, "a.txt"), "two\n")
+      const first = await captureSnapshot(checkout)
+      await pinSnapshot(checkout, first)
+      await pinSnapshot(checkout, first)
+
+      writeFileSync(join(checkout, "a.txt"), "three\n")
+      const second = await captureSnapshot(checkout)
+      expect(second.tree).not.toBe(first.tree)
+      expect(await rejection(pinSnapshot(checkout, second))).not.toBe("resolved")
+      expect(git(repo, "rev-parse", "refs/dax/runs/run_pins/reviewed")).toBe(first.tree)
+      expect(git(repo, "rev-parse", "refs/dax/runs/run_pins/base")).toBe(baseCommit)
+
+      expect(await rejection(pinSnapshot(checkout, { ...first, baseCommit: first.tree }))).toContain("recorded base")
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
+  })
+
+  test("capture and pinning stop before git when the checkout has no record", async () => {
+    const { checkout } = await recordedCheckout("unrecorded", "run_unrecorded")
+    const snapshot = await captureSnapshot(checkout)
+    forgetCheckoutGit(checkout)
+    expect(await rejection(captureSnapshot(checkout))).toContain("No trusted git record")
+    expect(await rejection(pinSnapshot(checkout, snapshot))).toContain("No trusted git record")
+  })
+})

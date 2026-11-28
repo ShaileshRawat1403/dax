@@ -32,8 +32,19 @@ const VerificationReceiptSchema = z.union([EvidenceReceipt, closed({ receiptId: 
 // The first mutation producer persisted only references and paths. Keep that
 // legitimate historical shape readable. Native execution persists the full
 // diff-committed receipt and the invocation window in which DAX observed it.
+const GitObjectId = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/)
+
 const MutationRecordedPayloadSchema = z.union([
-  closed({ receiptIds: z.array(z.string()), changedPaths: z.array(z.string()) }),
+  closed({
+    receiptIds: z.array(z.string()),
+    changedPaths: z.array(z.string()),
+    /**
+     * Worker runs: the base commit and the captured tree the patch was rendered
+     * from, pinned under refs/dax/runs/<runId>/ before approval is requested.
+     * Absent in runs recorded before capture was pinned.
+     */
+    snapshot: closed({ baseCommit: GitObjectId, tree: GitObjectId }).optional(),
+  }),
   closed({
     basis: z.literal("native_snapshot_diff_v1"),
     receipt: MutationReceiptSchema,

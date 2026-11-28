@@ -184,8 +184,9 @@ describe.skipIf(!supported)("AGY governed conversation lifecycle", () => {
         })
       },
       async computeDiff() {
-        return { content: "diff --git a/x.txt b/x.txt\n+x\n", changedPaths: ["x.txt"] }
+        return { content: "diff --git a/x.txt b/x.txt\n+x\n", changedPaths: ["x.txt"], snapshot: { baseCommit: "a".repeat(40), tree: "b".repeat(40) } }
       },
+      async pinSnapshot() {},
       async runVerification(check) {
         return passed(check)
       },

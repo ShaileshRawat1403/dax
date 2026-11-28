@@ -30,13 +30,13 @@ function repoWithWorktree(name: string) {
   git(repo, "commit", "-q", "-m", "init")
   const checkout = join(repo, ".dax", "worker-checkouts", "run")
   git(repo, "worktree", "add", "-q", "--detach", checkout, "HEAD")
-  return { repo, checkout, common: join(repo, ".git") }
+  return { repo, checkout, common: join(repo, ".git"), baseCommit: git(repo, "rev-parse", "HEAD") }
 }
 
 describe("checkout git record", () => {
   test("records the worktree's own git dir, not the common git dir", async () => {
-    const { checkout, common } = repoWithWorktree("plain")
-    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common })
+    const { checkout, common, baseCommit } = repoWithWorktree("plain")
+    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common, baseCommit, runId: "run" })
     try {
       expect(record.workTree).toBe(realpathSync(checkout))
       expect(record.gitDir).toBe(join(realpathSync(common), "worktrees", "run"))
@@ -49,12 +49,14 @@ describe("checkout git record", () => {
   })
 
   test("refuses a checkout that is not a linked worktree of the given repository", async () => {
-    const { checkout } = repoWithWorktree("mine")
+    const { checkout, baseCommit } = repoWithWorktree("mine")
     const other = repoWithWorktree("other")
     let reason: unknown
-    await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: other.common }).catch((error) => {
-      reason = error
-    })
+    await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: other.common, baseCommit, runId: "run" }).catch(
+      (error) => {
+        reason = error
+      },
+    )
     expect(String(reason)).toContain("outside")
     expect(checkoutGit(checkout)).toBeUndefined()
   })
@@ -71,8 +73,8 @@ describe("checkout git record", () => {
   })
 
   test("names the recorded git dir and work tree on every call", async () => {
-    const { checkout, common } = repoWithWorktree("explicit")
-    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common })
+    const { checkout, common, baseCommit } = repoWithWorktree("explicit")
+    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common, baseCommit, runId: "run" })
     const spawn = spyOn(Bun, "spawn")
     try {
       const proc = spawnCheckoutGit(checkout, ["status", "--short"])
@@ -111,8 +113,8 @@ describe("checkout git record", () => {
   })
 
   test("removes an untouched recorded checkout with git's normal removal", async () => {
-    const { repo, checkout, common } = repoWithWorktree("cleanup-normal")
-    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common })
+    const { repo, checkout, common, baseCommit } = repoWithWorktree("cleanup-normal")
+    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common, baseCommit, runId: "run" })
     try {
       await removeCheckout({ repoPath: repo, checkoutPath: checkout })
     } finally {

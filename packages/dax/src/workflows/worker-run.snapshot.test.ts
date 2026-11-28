@@ -1,0 +1,292 @@
+// Load the registry first: entering through worker-run alone hits an existing
+// circular import (registry -> worker-run).
+import "./registry"
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import os from "os"
+import path from "path"
+import { randomBytes, randomUUID } from "node:crypto"
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs"
+import { WorkerRunEffects } from "./worker-run"
+import { cleanupHarnessRuns, firstEventByType, runWorkflowAndCaptureEvents } from "./workflow-event-harness"
+import { ExecutionContract } from "@/execution/execution-contract"
+import type { RuntimePolicy } from "@/execution/execution-contract"
+import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
+
+/**
+ * What a worker run presents for approval is pinned as git objects: the base
+ * commit the checkout was created from and the exact tree after the worker.
+ * These run the real worker_run workflow with the real createCheckout,
+ * capture and pinning against real repositories; only the worker process and
+ * the verification command are scripted.
+ */
+
+const testHome = mkdtempSync(path.join(os.tmpdir(), "dax-snapshot-"))
+const workspace = path.join(testHome, "workspace")
+const previousHome = process.env.DAX_TEST_HOME
+
+beforeAll(() => {
+  process.env.DAX_TEST_HOME = testHome
+  mkdirSync(workspace, { recursive: true })
+})
+afterEach(() => WorkerRunEffects.reset())
+afterAll(async () => {
+  await cleanupHarnessRuns()
+  if (previousHome === undefined) delete process.env.DAX_TEST_HOME
+  else process.env.DAX_TEST_HOME = previousHome
+  rmSync(testHome, { recursive: true, force: true })
+})
+
+function gitRaw(cwd: string, args: string[], env: Record<string, string> = {}): Buffer {
+  const result = Bun.spawnSync(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+    env: { ...process.env, ...env },
+  })
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`)
+  return Buffer.from(result.stdout)
+}
+const git = (cwd: string, ...args: string[]) => gitRaw(cwd, args).toString().trim()
+
+// Bytes that are not text: NUL bytes and every byte value.
+const ORIGINAL_BINARY = Buffer.concat([
+  Buffer.from([0, 1, 2, 0, 255]),
+  Buffer.from(Array.from({ length: 256 }, (_, i) => i)),
+])
+
+function newRepo(): string {
+  const repo = path.join(mkdtempSync(path.join(testHome, "repo-")), "repo")
+  mkdirSync(path.join(repo, "src"), { recursive: true })
+  git(repo, "init", "-q")
+  writeFileSync(path.join(repo, ".gitignore"), ".cache/\n")
+  writeFileSync(path.join(repo, "src", "math.ts"), "export const add = (a: number, b: number) => a + b\n")
+  writeFileSync(path.join(repo, "src", "logo.bin"), ORIGINAL_BINARY)
+  writeFileSync(path.join(repo, "src", "old.txt"), "to be deleted\n")
+  git(repo, "add", "-A")
+  git(repo, "commit", "-q", "-m", "init")
+  return repo
+}
+
+function policy(): RuntimePolicy {
+  return {
+    scope: { targetFiles: ["src/**"], targetSubsystems: [], avoidAreas: [] },
+    budgets: { maxFilesTouched: 12, maxMutatingCommands: 6, maxApprovalRequests: 4, maxRepeatedFailures: 3 },
+    postconditions: { verificationRequired: true, validationPlan: [], validationCommands: ["bun test"] },
+    sensitivity: { sensitivePatterns: [], forbiddenPatterns: [] },
+    provenance: {
+      writeScope: "operator-confirmed",
+      forbiddenPaths: "operator-authored",
+      verification: "operator-authored",
+    },
+  }
+}
+
+function contract(repoPath: string) {
+  const runId = `run_snapshot_${randomUUID().replace(/-/g, "").slice(0, 12)}`
+  return ExecutionContract.parse({
+    schemaVersion: "v1",
+    contractId: `ctr_${runId}`,
+    runId,
+    workflowClass: "worker_run",
+    intent: "update the assets",
+    executionMode: "approval_gated",
+    riskLevel: "medium",
+    toolAllowlist: [],
+    toolBlocklist: [],
+    approvalPolicy: { mode: "approval_gated", toolCategories: ["edit"] },
+    expectedOutputs: [{ type: "patch", description: "a kernel-computed patch" }],
+    timeoutMs: 60_000,
+    providerHint: "worker:codex",
+    repoPath,
+    createdAt: new Date().toISOString(),
+    runtimePolicy: policy(),
+  })
+}
+
+function passed(check: CheckDefinition): CheckResult {
+  const now = new Date().toISOString()
+  return {
+    id: check.id,
+    kind: check.kind,
+    label: check.label,
+    command: [check.command, ...check.args].join(" "),
+    cwd: check.cwd,
+    required: check.required,
+    risk: check.risk,
+    exitCode: 0,
+    status: "passed",
+    startedAt: now,
+    finishedAt: now,
+    durationMs: 1,
+    stdoutPreview: "",
+    stderrPreview: "",
+  }
+}
+
+const workerResult = {
+  exitCode: 0,
+  stdout: "ok",
+  stderr: "",
+  sandboxProvider: "bwrap" as const,
+  reapedDescendants: false,
+}
+
+type Snapshot = { baseCommit: string; tree: string }
+function recordedSnapshot(events: Awaited<ReturnType<typeof runWorkflowAndCaptureEvents>>["events"]) {
+  return (firstEventByType(events, "mutation_recorded")?.payload as { snapshot?: Snapshot } | undefined)?.snapshot
+}
+function pins(repo: string, runId: string) {
+  return git(repo, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", `refs/dax/runs/${runId}/`)
+}
+
+describe("worker_run approval snapshot", () => {
+  test("pins the original base and the exact reviewed tree, binary files included", async () => {
+    const repo = newRepo()
+    const base = git(repo, "rev-parse", "HEAD")
+    const newBinary = Buffer.concat([randomBytes(4096), Buffer.from([0, 0, 0])])
+    const changedBinary = Buffer.concat([ORIGINAL_BINARY, Buffer.from([0, 7, 0])])
+    const run = contract(repo)
+
+    WorkerRunEffects.set({
+      async runWorker(_invocation, cwd) {
+        writeFileSync(
+          path.join(cwd, "src", "math.ts"),
+          "export const add = (a: number, b: number) => a + b\nexport const two = 2\n",
+        )
+        writeFileSync(path.join(cwd, "src", "new.bin"), newBinary)
+        writeFileSync(path.join(cwd, "src", "logo.bin"), changedBinary)
+        unlinkSync(path.join(cwd, "src", "old.txt"))
+        writeFileSync(path.join(cwd, "src", "run.sh"), "#!/bin/sh\necho hi\n")
+        chmodSync(path.join(cwd, "src", "run.sh"), 0o755)
+        symlinkSync("math.ts", path.join(cwd, "src", "alias.ts"))
+        // Meanwhile the user commits in their own checkout; the run's base must not move.
+        writeFileSync(path.join(repo, "README.md"), "user work\n")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-q", "-m", "user commit during the run")
+        return workerResult
+      },
+      runVerification: async (check) => passed(check),
+    })
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+
+    expect(result.state?.status).toBe("waiting_approval")
+    const snapshot = recordedSnapshot(result.events)!
+    expect(snapshot.baseCommit).toBe(base)
+    expect(git(repo, "rev-parse", "HEAD")).not.toBe(base)
+
+    // Pinned: one ref to the base commit, one to the reviewed tree.
+    expect(pins(repo, run.runId).split("\n").sort()).toEqual(
+      [
+        `refs/dax/runs/${run.runId}/base ${base} commit`,
+        `refs/dax/runs/${run.runId}/reviewed ${snapshot.tree} tree`,
+      ].sort(),
+    )
+
+    // The tree holds exactly what the worker left: bytes, modes, a symlink, a deletion.
+    expect(gitRaw(repo, ["cat-file", "blob", `${snapshot.tree}:src/new.bin`]).equals(newBinary)).toBeTrue()
+    expect(gitRaw(repo, ["cat-file", "blob", `${snapshot.tree}:src/logo.bin`]).equals(changedBinary)).toBeTrue()
+    const listing = git(repo, "ls-tree", "-r", snapshot.tree)
+    expect(listing).toMatch(/^100755 blob [0-9a-f]+\tsrc\/run\.sh$/m)
+    expect(listing).toMatch(/^120000 blob [0-9a-f]+\tsrc\/alias\.ts$/m)
+    expect(listing).not.toContain("src/old.txt")
+    // The user's commit made during the run is not part of the run's base or tree.
+    expect(git(repo, "ls-tree", snapshot.tree, "README.md")).toBe("")
+
+    // The patch presented for review rebuilds the same tree from the base, binary hunks included.
+    const draft = (firstEventByType(result.events, "draft_created")!.payload as { content: string }).content
+    expect(draft).toContain("GIT binary patch")
+    const index = path.join(mkdtempSync(path.join(testHome, "index-")), "index")
+    const env = { GIT_INDEX_FILE: index }
+    gitRaw(repo, ["read-tree", base], env)
+    const patchFile = path.join(path.dirname(index), "draft.patch")
+    writeFileSync(patchFile, draft)
+    gitRaw(repo, ["apply", "--cached", "--binary", patchFile], env)
+    expect(gitRaw(repo, ["write-tree"], env).toString().trim()).toBe(snapshot.tree)
+
+    // The pins keep both objects after the base becomes unreachable and git collects garbage.
+    git(repo, "checkout", "-q", "--orphan", "elsewhere")
+    git(repo, "commit", "-q", "-m", "unrelated history")
+    git(
+      repo,
+      "branch",
+      "-D",
+      git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/")
+        .split("\n")
+        .find((b) => b !== "elsewhere")!,
+    )
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+    git(repo, "gc", "-q", "--prune=now")
+    expect(git(repo, "cat-file", "-t", base)).toBe("commit")
+    expect(gitRaw(repo, ["cat-file", "blob", `${snapshot.tree}:src/new.bin`]).equals(newBinary)).toBeTrue()
+  })
+
+  for (const [name, change, expectedPath] of [
+    [
+      "rewrites a tracked file",
+      (cwd: string) =>
+        writeFileSync(path.join(cwd, "src", "math.ts"), "export const add = (a: number, b: number) =>  a + b\n"),
+      "src/math.ts",
+    ],
+    [
+      "creates a new file",
+      (cwd: string) => writeFileSync(path.join(cwd, "src", "__snapshots__.txt"), "generated by a test\n"),
+      "src/__snapshots__.txt",
+    ],
+  ] as const) {
+    test(`verification that ${name} stops the run before approval`, async () => {
+      const repo = newRepo()
+      const run = contract(repo)
+      WorkerRunEffects.set({
+        async runWorker(_invocation, cwd) {
+          writeFileSync(path.join(cwd, "src", "sub.ts"), "export const sub = (a: number, b: number) => a - b\n")
+          return workerResult
+        },
+        async runVerification(check) {
+          change(check.cwd)
+          return passed(check)
+        },
+      })
+      const result = await runWorkflowAndCaptureEvents({
+        workflowClass: "worker_run",
+        contract: run,
+        directory: workspace,
+      })
+
+      expect(result.state?.status).toBe("failed")
+      const failed = firstEventByType(result.events, "run_failed")!.payload as {
+        error: { code: string; message: string }
+      }
+      expect(failed.error.code).toBe("verification_changed_checkout")
+      expect(failed.error.message).toContain(expectedPath)
+      expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+      expect(firstEventByType(result.events, "draft_created")).toBeUndefined()
+      // Nothing is pinned for a change that was never presented.
+      expect(pins(repo, run.runId)).toBe("")
+    })
+  }
+
+  test("verification output that git ignores does not count as a change", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set({
+      async runWorker(_invocation, cwd) {
+        writeFileSync(path.join(cwd, "src", "sub.ts"), "export const sub = (a: number, b: number) => a - b\n")
+        return workerResult
+      },
+      async runVerification(check) {
+        mkdirSync(path.join(check.cwd, ".cache"), { recursive: true })
+        writeFileSync(path.join(check.cwd, ".cache", "results.json"), "{}\n")
+        return passed(check)
+      },
+    })
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+
+    expect(result.state?.status).toBe("waiting_approval")
+    expect(pins(repo, run.runId)).toContain("/reviewed ")
+  })
+})

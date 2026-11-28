@@ -26,6 +26,10 @@ export type CheckoutGit = {
   gitDir: string
   /** The checkout's `.git` file exactly as git wrote it, before any worker ran. */
   dotGit: string
+  /** The commit the checkout was created from, resolved before the worktree existed. */
+  baseCommit: string
+  /** The run that owns this checkout; names its pinned refs. */
+  runId: string
 }
 
 const records = new Map<string, CheckoutGit>()
@@ -84,7 +88,12 @@ async function readGit(args: string[], cwd: string): Promise<string> {
  * but git has written it yet; the answer is then checked against the common
  * git dir DAX resolved from the user's repository.
  */
-export async function recordCheckoutGit(input: { checkoutPath: string; gitCommonDir: string }): Promise<CheckoutGit> {
+export async function recordCheckoutGit(input: {
+  checkoutPath: string
+  gitCommonDir: string
+  baseCommit: string
+  runId: string
+}): Promise<CheckoutGit> {
   const workTree = realpathSync(input.checkoutPath)
   const common = realpathSync(input.gitCommonDir)
   const gitDir = realpathSync(await readGit(["rev-parse", "--absolute-git-dir"], workTree))
@@ -99,7 +108,19 @@ export async function recordCheckoutGit(input: { checkoutPath: string; gitCommon
     throw new Error(`git dir ${gitDir} does not belong to checkout ${workTree}`)
   }
 
-  const record = { workTree, gitDir, dotGit: readFileSync(path.join(workTree, ".git"), "utf8") }
+  // The checkout must sit at the base DAX resolved and created it from.
+  const head = await readGit([`--git-dir=${gitDir}`, "rev-parse", "--verify", "HEAD^{commit}"], workTree)
+  if (head !== input.baseCommit) {
+    throw new Error(`checkout ${workTree} is at ${head}, not at its recorded base ${input.baseCommit}`)
+  }
+
+  const record = {
+    workTree,
+    gitDir,
+    dotGit: readFileSync(path.join(workTree, ".git"), "utf8"),
+    baseCommit: input.baseCommit,
+    runId: input.runId,
+  }
   records.set(workTree, record)
   return record
 }
@@ -116,7 +137,7 @@ export function checkoutGit(checkoutPath: string): CheckoutGit | undefined {
  * Run git on the host against a recorded checkout, with its git dir and work
  * tree named explicitly. Without a record this throws before git is started.
  */
-export function spawnCheckoutGit(checkoutPath: string, args: string[]) {
+export function spawnCheckoutGit(checkoutPath: string, args: string[], stdin?: string) {
   const record = checkoutGit(checkoutPath)
   if (!record) {
     throw new Error(
@@ -126,6 +147,7 @@ export function spawnCheckoutGit(checkoutPath: string, args: string[]) {
   return Bun.spawn(["git", `--git-dir=${record.gitDir}`, `--work-tree=${record.workTree}`, ...args], {
     cwd: record.workTree,
     env: hostGitEnv(),
+    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",
   })
