@@ -1,16 +1,18 @@
 import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
   buildWorkerSandboxPlan,
   checkWorkerSandbox,
   isolationRemedy,
+  linuxGuardedHome,
   linuxSecretMasks,
   readBoundedOutput,
   runSupervisedProcess,
   sandboxedCheckStatus,
   sensitiveReadPaths,
   tmpGitCommonDir,
+  type HostDirEntry,
 } from "./worker-sandbox"
 
 const alive = (pid: number): boolean => {
@@ -315,6 +317,86 @@ describe("worker sandbox", () => {
       expect(idx).toBeGreaterThan(plan.command.indexOf("/tmp"))
     } finally {
       rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  test("gives Linux workers their own /proc so host processes stay out of view", () => {
+    const plan = buildWorkerSandboxPlan({
+      command: ["true"],
+      cwd: "/repo/checkout",
+      network: "none",
+      platform: "linux",
+      which: found,
+      inspectPath: () => null,
+    })
+    const idx = plan.command.indexOf("--proc")
+    expect(plan.command[idx + 1]).toBe("/proc")
+  })
+
+  test("rebuilds the folders that hold credential stores from their contents at start", () => {
+    const listing: Record<string, HostDirEntry[]> = {
+      "/h": [
+        { name: ".ssh", kind: "dir" },
+        { name: ".netrc", kind: "other" },
+        { name: ".config", kind: "dir" },
+        { name: "code", kind: "dir" },
+        { name: ".zshrc", kind: "symlink", target: "dotfiles/zshrc" },
+      ],
+      "/h/.config": [
+        { name: "gh", kind: "dir" },
+        { name: "git", kind: "dir" },
+      ],
+    }
+    const result = linuxGuardedHome(sensitiveReadPaths("/h"), "/h", (dir) => listing[dir] ?? null)
+    expect(result.args).toEqual([
+      "--tmpfs",
+      "/h",
+      "--ro-bind-try",
+      "/h/code",
+      "/h/code",
+      "--symlink",
+      "dotfiles/zshrc",
+      "/h/.zshrc",
+      "--tmpfs",
+      "/h/.config",
+      "--ro-bind-try",
+      "/h/.config/git",
+      "/h/.config/git",
+    ])
+    expect([...result.guarded]).toEqual(["/h", "/h/.config"])
+  })
+
+  test("leaves a symlinked folder as a symlink instead of rebuilding it", () => {
+    const listing: Record<string, HostDirEntry[]> = {
+      "/h": [{ name: ".config", kind: "symlink", target: "/dotfiles/config" }],
+      "/dotfiles/config": [{ name: "gh", kind: "dir" }],
+    }
+    const result = linuxGuardedHome(sensitiveReadPaths("/h"), "/h", (dir) => listing[dir] ?? null)
+    expect(result.args).toEqual(["--tmpfs", "/h", "--symlink", "/dotfiles/config", "/h/.config"])
+    expect(result.guarded.has("/h/.config")).toBeFalse()
+  })
+
+  test.skipIf(process.platform === "win32")("denies a symlinked credential store on macOS at its resolved location too", () => {
+    const root = mkdtempSync(join("/var/tmp", "dax-mac-deny-"))
+    try {
+      const home = join(root, "home")
+      const real = join(root, "dotfiles", "aws")
+      mkdirSync(home, { recursive: true })
+      mkdirSync(real, { recursive: true })
+      symlinkSync(real, join(home, ".aws"))
+      const plan = buildWorkerSandboxPlan({
+        command: ["claude"],
+        cwd: "/repo/checkout",
+        network: "full",
+        platform: "darwin",
+        which: found,
+        home,
+      })
+      const profile = plan.command[2]
+      expect(profile).toContain(`(deny file-read* (subpath "${join(home, ".aws")}"))`)
+      expect(profile).toContain(`(deny file-read* (subpath "${realpathSync(real)}"))`)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
     }
   })
 

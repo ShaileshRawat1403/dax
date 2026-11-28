@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { dirname } from "node:path"
 import { join } from "node:path"
 import { buildWorkerSandboxPlan } from "./worker-sandbox"
 
@@ -76,6 +77,20 @@ function repoWithCheckout(underTmp: boolean) {
   return checkout
 }
 
+/** A repo with a checkout inside the given folder (for repos under the home folder). */
+function repoWithCheckoutIn(parent: string) {
+  const repo = join(parent, "code", "repo")
+  mkdirSync(repo, { recursive: true })
+  git(repo, "init", "-q")
+  writeFileSync(join(repo, "README.md"), "hello\n")
+  git(repo, "add", "-A")
+  git(repo, "commit", "-q", "-m", "init")
+  const checkout = join(repo, ".dax", "worker-checkouts", "run")
+  mkdirSync(dirname(checkout), { recursive: true })
+  git(repo, "worktree", "add", "-q", "--detach", checkout, "HEAD")
+  return checkout
+}
+
 function runInSandbox(cwd: string, home: string, script: string) {
   const plan = buildWorkerSandboxPlan({ command: ["sh", "-c", script], cwd, network: "none", home })
   const result = Bun.spawnSync(plan.command, {
@@ -144,5 +159,96 @@ console.log(JSON.stringify(checkWorkerSandbox()))`
     expect(result.exitCode).toBe(0)
     expect(result.output).toContain("out.txt")
     expect(result.output).not.toContain("HOST-TMP-PRIVATE")
+  })
+
+  test("hides host processes and their command lines", () => {
+    const home = scratch(false, "dax-home-")
+    const checkout = repoWithCheckout(false)
+    const host = Bun.spawn(["sh", "-c", "sleep 30; : HOST-ARGV-SECRET"], { stdout: "ignore", stderr: "ignore" })
+    try {
+      // The marker really is visible on the host, so its absence below means something.
+      expect(Bun.spawnSync(["cat", `/proc/${host.pid}/cmdline`]).stdout.toString()).toContain("HOST-ARGV-SECRET")
+      const result = runInSandbox(
+        checkout,
+        home,
+        `cat /proc/${host.pid}/cmdline 2>&1; cat /proc/*/cmdline 2>/dev/null | tr '\\0' ' '; echo DONE`,
+      )
+      expect(result.output).toContain("DONE")
+      expect(result.output).not.toContain("HOST-ARGV-SECRET")
+    } finally {
+      host.kill()
+    }
+  })
+
+  test("keeps credential stores created during the run out of the sandbox", async () => {
+    const home = scratch(false, "dax-home-")
+    mkdirSync(join(home, ".config"))
+    const checkout = repoWithCheckoutIn(home)
+    const plan = buildWorkerSandboxPlan({
+      command: [
+        "sh",
+        "-c",
+        `sleep 1; cat ${home}/.aws/credentials ${home}/.config/gh/hosts.yml ${home}/.netrc 2>&1; ls ${home}; echo DONE`,
+      ],
+      cwd: checkout,
+      network: "none",
+      home,
+    })
+    const proc = Bun.spawn(plan.command, {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { PATH: process.env.PATH, HOME: home },
+    })
+    await Bun.sleep(300)
+    // The host creates three credential stores while the worker is running.
+    mkdirSync(join(home, ".aws"))
+    writeFileSync(join(home, ".aws", "credentials"), "SECRET-AWS-LATE\n")
+    mkdirSync(join(home, ".config", "gh"))
+    writeFileSync(join(home, ".config", "gh", "hosts.yml"), "SECRET-GH-LATE\n")
+    writeFileSync(join(home, ".netrc"), "SECRET-NETRC-LATE\n")
+    const output = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text())
+    expect(await proc.exited).toBe(0)
+    expect(output).toContain("DONE")
+    expect(output).not.toContain("SECRET-")
+  })
+
+  test("keeps the rest of the home folder readable and a repo under it writable", () => {
+    const home = scratch(false, "dax-home-")
+    mkdirSync(join(home, ".local", "bin"), { recursive: true })
+    writeFileSync(join(home, ".local", "bin", "tool"), "TOOLCHAIN-VISIBLE\n")
+    mkdirSync(join(home, ".cargo", "bin"), { recursive: true })
+    writeFileSync(join(home, ".cargo", "bin", "cargo-tool"), "CARGO-BIN-VISIBLE\n")
+    writeFileSync(join(home, ".cargo", "credentials.toml"), "SECRET-CARGO\n")
+    symlinkSync(join(home, ".local"), join(home, "local-link"))
+    const checkout = repoWithCheckoutIn(home)
+    const result = runInSandbox(
+      checkout,
+      home,
+      `cat ${home}/.local/bin/tool ${home}/.cargo/bin/cargo-tool ${home}/local-link/bin/tool ${home}/.cargo/credentials.toml 2>&1; echo change > out.txt && git status --short`,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain("TOOLCHAIN-VISIBLE")
+    expect(result.output).toContain("CARGO-BIN-VISIBLE")
+    expect(result.output.match(/TOOLCHAIN-VISIBLE/g)?.length).toBe(2)
+    expect(result.output).toContain("out.txt")
+    expect(result.output).not.toContain("SECRET-")
+  })
+
+  test("works when the home folder is reached through a symlink", () => {
+    const realHome = scratch(false, "dax-realhome-")
+    const links = scratch(false, "dax-links-")
+    const home = join(links, "home")
+    symlinkSync(realHome, home)
+    mkdirSync(join(realHome, ".ssh"))
+    writeFileSync(join(realHome, ".ssh", "id_ed25519"), "SECRET-SSH\n")
+    const checkout = repoWithCheckoutIn(home)
+    const result = runInSandbox(
+      checkout,
+      home,
+      `cat ${home}/.ssh/id_ed25519 ${realHome}/.ssh/id_ed25519 2>&1; echo change > out.txt && git status --short`,
+    )
+    expect(result.exitCode).toBe(0)
+    expect(result.output).toContain("out.txt")
+    expect(result.output).not.toContain("SECRET-")
   })
 })

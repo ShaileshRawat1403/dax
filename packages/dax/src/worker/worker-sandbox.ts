@@ -1,6 +1,6 @@
 import os from "node:os"
 import { basename, dirname, join, posix, resolve } from "node:path"
-import { readFileSync, realpathSync, statSync } from "node:fs"
+import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs"
 import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
 import { Shell } from "@/shell/shell"
 import {
@@ -136,6 +136,96 @@ export function inspectHostPath(path: string): HostPathInfo | null {
   }
 }
 
+/** One entry of a host directory, as the Linux home rebuild needs to see it. */
+export type HostDirEntry = { name: string; kind: "dir" | "symlink" | "other"; target?: string }
+export type ListHostDir = (dir: string) => HostDirEntry[] | null
+
+export function listHostDir(dir: string): HostDirEntry[] | null {
+  try {
+    if (!lstatSync(dir).isDirectory()) return null
+    return readdirSync(dir, { withFileTypes: true }).map((entry) => {
+      if (entry.isSymbolicLink())
+        return { name: entry.name, kind: "symlink", target: readlinkSync(join(dir, entry.name)) }
+      return { name: entry.name, kind: entry.isDirectory() ? "dir" : "other" }
+    })
+  } catch {
+    return null
+  }
+}
+
+function realOrSelf(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+function isWithin(path: string, root: string): boolean {
+  return path === root || path.startsWith(root.endsWith("/") ? root : `${root}/`)
+}
+
+/**
+ * Rebuild the folders that hold credential stores (the home folder, ~/.config,
+ * ~/.cargo, and so on) from what they contained when the run started.
+ *
+ * Masks alone only hide stores that exist at plan time: through the read-only
+ * root bind, a ~/.aws the host creates mid-run would be readable. Here each of
+ * those folders becomes an empty tmpfs, and its children at plan time are put
+ * back read-only, except the credential stores themselves. Anything the host
+ * adds to these folders during the run, a new credential store included, never
+ * appears inside the sandbox. A child that is a symlink is recreated as the
+ * same symlink. `-try` binds tolerate a child deleted before bwrap starts.
+ *
+ * Paths are worked out from the home folder's real location, because bwrap
+ * does not follow symlinks in mount destinations.
+ *
+ * Remaining limit: a credential store under a symlinked folder that points
+ * outside these folders (say ~/.config -> /dotfiles/config) is masked only if
+ * it exists at plan time, through linuxSecretMasks.
+ */
+export function linuxGuardedHome(
+  sensitive: SensitiveReadPath[],
+  home: string,
+  listDir: ListHostDir = listHostDir,
+): { args: string[]; guarded: Set<string>; hidden: Set<string> } {
+  const realHome = realOrSelf(home)
+  const toReal = (path: string) => (isWithin(path, home) ? realHome + path.slice(home.length) : path)
+  const hidden = new Set(sensitive.map((entry) => toReal(entry.path)).filter((path) => isWithin(path, realHome)))
+
+  // Every folder between the home folder and a credential store, home included.
+  const candidates = new Set<string>()
+  for (const path of hidden) {
+    for (let dir = dirname(path); isWithin(dir, realHome); dir = dirname(dir)) {
+      candidates.add(dir)
+      if (dir === realHome) break
+    }
+  }
+
+  // Parents first, so each folder's tmpfs exists before its children go back in.
+  // A folder is rebuilt only if it is a real directory under a rebuilt parent;
+  // a symlinked folder stays a symlink and its target is left to the masks.
+  const listings = new Map<string, HostDirEntry[]>()
+  for (const dir of [...candidates].sort((a, b) => a.split("/").length - b.split("/").length)) {
+    if (dir !== realHome && !listings.has(dirname(dir))) continue
+    if (dir !== realHome && listings.get(dirname(dir))!.find((e) => e.name === basename(dir))?.kind !== "dir") continue
+    const entries = listDir(dir)
+    if (entries) listings.set(dir, entries)
+  }
+
+  const args: string[] = []
+  for (const [dir, entries] of listings) {
+    args.push("--tmpfs", dir)
+    for (const entry of entries) {
+      const child = join(dir, entry.name)
+      if (hidden.has(child) || listings.has(child)) continue
+      if (entry.kind === "symlink" && entry.target !== undefined) args.push("--symlink", entry.target, child)
+      else args.push("--ro-bind-try", child, child)
+    }
+  }
+  return { args, guarded: new Set(listings.keys()), hidden }
+}
+
 /**
  * bubblewrap masks for the credential stores that exist on this host.
  *
@@ -150,15 +240,21 @@ export function inspectHostPath(path: string): HostPathInfo | null {
  * is hidden at its real location, which also hides it through the symlink, and
  * a store that is a file where a dir was expected still gets masked.
  *
- * Known limit: the set is fixed when the plan is built. A credential store the
- * host creates while a worker is already running is not masked for that run.
+ * Masks are fixed when the plan is built. Stores inside the home folder are
+ * also covered for the rest of the run by linuxGuardedHome, which keeps
+ * anything created mid-run out of the sandbox.
  */
-export function linuxSecretMasks(sensitive: SensitiveReadPath[], inspect: InspectHostPath = inspectHostPath): string[] {
+export function linuxSecretMasks(
+  sensitive: SensitiveReadPath[],
+  inspect: InspectHostPath = inspectHostPath,
+  /** Real paths already absent from the sandbox (left out of a rebuilt folder). */
+  alreadyAbsent: (realPath: string) => boolean = () => false,
+): string[] {
   const masked = new Set<string>()
   const args: string[] = []
   for (const entry of sensitive) {
     const found = inspect(entry.path)
-    if (!found || masked.has(found.realPath)) continue
+    if (!found || masked.has(found.realPath) || alreadyAbsent(found.realPath)) continue
     masked.add(found.realPath)
     args.push(...(found.kind === "dir" ? ["--tmpfs", found.realPath] : ["--ro-bind", "/dev/null", found.realPath]))
   }
@@ -209,9 +305,12 @@ function macProfile(
     .join("\n")
 
   // Layered after the global read allow: last matching rule wins in SBPL, so
-  // these denies override the allow for the credential stores only.
-  const secretDenies = sensitive
-    .map((entry) => `(deny file-read* (subpath "${escapeSeatbelt(entry.path)}"))`)
+  // these denies override the allow for the credential stores only. Seatbelt
+  // matches the symlink-resolved path (see resolvedSubpath), so a store that
+  // is a symlink, or sits under one, is denied at its resolved location too.
+  // The lexical rule stays: it also covers a store created after the run starts.
+  const secretDenies = [...new Set(sensitive.flatMap((entry) => [entry.path, resolvedSubpath(entry.path)]))]
+    .map((path) => `(deny file-read* (subpath "${escapeSeatbelt(path)}"))`)
     .join("\n")
 
   return [
@@ -239,6 +338,8 @@ export function buildWorkerSandboxPlan(input: {
   writableStatePaths?: string[]
   /** Host path inspection for the Linux credential masks; injectable for tests. */
   inspectPath?: InspectHostPath
+  /** Host directory listing for the Linux home rebuild; injectable for tests. */
+  listDir?: ListHostDir
 }): WorkerSandboxPlan {
   const platform = input.platform ?? process.platform
   const which = input.which ?? Bun.which
@@ -270,15 +371,26 @@ export function buildWorkerSandboxPlan(input: {
       )
     }
     const networkArgs = input.network === "full" ? ["--share-net"] : []
-    // Mask the credential stores that exist, after the read-only host bind.
-    // Dirs get an empty tmpfs; files get /dev/null bound over them.
-    const secretMasks = linuxSecretMasks(sensitive, input.inspectPath)
+    // bwrap does not follow symlinks in mount destinations, so mount at real paths.
+    const cwd = realOrSelf(input.cwd)
+    const home = input.home ?? os.homedir()
+    const guardedHome = linuxGuardedHome(sensitive, home, input.listDir)
+    // Mask the credential stores that exist and are not already left out of a
+    // rebuilt folder: symlinked stores, and any outside the home folder.
+    const secretMasks = linuxSecretMasks(
+      sensitive,
+      input.inspectPath,
+      (realPath) => guardedHome.hidden.has(realPath) && guardedHome.guarded.has(dirname(realPath)),
+    )
     // Re-bind the worker's own state dirs read-write over the read-only root so
     // the CLI can persist its runtime state. `-try` tolerates a dir that does
     // not exist yet on this host. Placed after the secret masks so a state path
     // is never left masked (they do not overlap the credential stores).
-    const stateBinds = statePaths.flatMap((path) => ["--bind-try", path, path])
-    const gitCommonDir = tmpGitCommonDir(input.cwd)
+    const stateBinds = statePaths.flatMap((path) => {
+      const real = realOrSelf(path)
+      return ["--bind-try", real, real]
+    })
+    const gitCommonDir = tmpGitCommonDir(cwd)
     return {
       provider: "bwrap",
       command: [
@@ -295,18 +407,23 @@ export function buildWorkerSandboxPlan(input: {
         // need it). `--dev` gives a minimal private /dev instead.
         "--dev",
         "/dev",
+        // A procfs for the worker's own PID namespace. Through the root bind,
+        // the host /proc lists every host process and its command line.
+        "--proc",
+        "/proc",
         // The private /tmp goes on before the checkout bind. Mounted after it,
         // the empty tmpfs would cover a checkout that lives under /tmp.
         "--tmpfs",
         "/tmp",
+        ...guardedHome.args,
         ...(gitCommonDir ? ["--ro-bind", gitCommonDir, gitCommonDir] : []),
         "--bind",
-        input.cwd,
-        input.cwd,
+        cwd,
+        cwd,
         ...secretMasks,
         ...stateBinds,
         "--chdir",
-        input.cwd,
+        cwd,
         "--",
         ...input.command,
       ],
