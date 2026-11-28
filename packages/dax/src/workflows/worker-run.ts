@@ -5,7 +5,7 @@ import { appendEventOnly } from "@/state/events/event-transitions"
 import type { WorkflowContext, WorkflowExecutionResult, WorkflowStepResult } from "./types"
 import { Identifier } from "@/id/id"
 import { createMutationReceipt } from "@/sdlc/mutation-receipt"
-import { mkdir } from "node:fs/promises"
+import { mkdir, rm } from "node:fs/promises"
 import path from "node:path"
 import {
   ExternalWorkerId,
@@ -28,6 +28,7 @@ import {
   unregisterTrustedCheckout,
 } from "@/worker/worker-sandbox"
 import { startEgressProxy } from "@/worker/egress-proxy"
+import { forgetCheckoutGit, hostGitEnv, recordCheckoutGit, spawnCheckoutGit } from "@/worker/checkout-git"
 import { z } from "zod"
 import { discoverAntigravityModels, requireAntigravityModel } from "@/worker/antigravity-models"
 import { requireFixedWorkflowCapability, recordFixedWorkflowResolution } from "./capability-identity"
@@ -111,6 +112,7 @@ const defaultEffects: WorkerRunEffectsShape = {
     // runs. Sandbox plans mount it from this record, never from the checkout's
     // `.git` file, which the worker can rewrite.
     const commonDir = Bun.spawn(["git", "-C", repoPath, "rev-parse", "--git-common-dir"], {
+      env: hostGitEnv(),
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -120,22 +122,49 @@ const defaultEffects: WorkerRunEffectsShape = {
     const gitCommonDir = path.resolve(repoPath, (await new Response(commonDir.stdout).text()).trim())
     await mkdir(root, { recursive: true })
     const add = Bun.spawn(["git", "-C", repoPath, "worktree", "add", "--detach", checkoutPath, "HEAD"], {
+      env: hostGitEnv(),
       stdout: "pipe",
       stderr: "pipe",
     })
     if ((await add.exited) !== 0) {
       throw new Error(`git worktree add failed: ${await new Response(add.stderr).text()}`)
     }
-    registerTrustedCheckout(checkoutPath, gitCommonDir)
+    const removeWorktree = async () => {
+      const remove = Bun.spawn(["git", "-C", repoPath, "worktree", "remove", "--force", checkoutPath], {
+        env: hostGitEnv(),
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      if ((await remove.exited) === 0) return
+      // git refuses when the worker has rewritten the checkout's .git file.
+      // DAX created this directory, so delete it directly (fs.rm does not
+      // follow symlinks) and let git drop the stale worktree entry.
+      await rm(checkoutPath, { recursive: true, force: true })
+      const prune = Bun.spawn(["git", "-C", repoPath, "worktree", "prune"], {
+        env: hostGitEnv(),
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      await prune.exited
+    }
+    // Both records are made here, before the caller launches any worker: the
+    // common git dir for sandbox mounts, and the worktree's own git dir and
+    // work tree for every host-side git call in computeDiff.
+    try {
+      registerTrustedCheckout(checkoutPath, gitCommonDir)
+      await recordCheckoutGit({ checkoutPath, gitCommonDir })
+    } catch (error) {
+      unregisterTrustedCheckout(checkoutPath)
+      forgetCheckoutGit(checkoutPath)
+      await removeWorktree()
+      throw error
+    }
     return {
       path: checkoutPath,
       async cleanup() {
         unregisterTrustedCheckout(checkoutPath)
-        const rm = Bun.spawn(["git", "-C", repoPath, "worktree", "remove", "--force", checkoutPath], {
-          stdout: "pipe",
-          stderr: "pipe",
-        })
-        await rm.exited
+        forgetCheckoutGit(checkoutPath)
+        await removeWorktree()
       },
     }
   },
@@ -178,16 +207,16 @@ const defaultEffects: WorkerRunEffectsShape = {
   },
   async computeDiff(checkoutPath) {
     // Stage everything (disposable checkout) so untracked files appear in
-    // one kernel-computed diff, then read the staged diff against HEAD.
-    const add = Bun.spawn(["git", "-C", checkoutPath, "add", "-A"], { stdout: "pipe", stderr: "pipe" })
+    // one kernel-computed diff, then read the staged diff against HEAD. Every
+    // call names the checkout's recorded git dir and work tree; the checkout's
+    // own `.git` file is worker-writable and is never consulted. Without a
+    // record, spawnCheckoutGit throws before git starts.
+    const add = spawnCheckoutGit(checkoutPath, ["add", "-A"])
     if ((await add.exited) !== 0) {
       throw new Error(`git add failed: ${await new Response(add.stderr).text()}`)
     }
-    const diff = Bun.spawn(["git", "-C", checkoutPath, "diff", "--cached"], { stdout: "pipe", stderr: "pipe" })
-    const paths = Bun.spawn(["git", "-C", checkoutPath, "diff", "--cached", "--name-only", "-z"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    })
+    const diff = spawnCheckoutGit(checkoutPath, ["diff", "--cached"])
+    const paths = spawnCheckoutGit(checkoutPath, ["diff", "--cached", "--name-only", "-z"])
     const [diffExit, pathsExit] = await Promise.all([diff.exited, paths.exited])
     if (diffExit !== 0) {
       throw new Error(`git diff failed: ${await new Response(diff.stderr).text()}`)
