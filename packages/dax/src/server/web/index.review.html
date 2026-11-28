@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Review · DAX</title>
+    <link rel="stylesheet" href="/review/review.css" />
+    <script type="module" src="/review/review.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/review" aria-label="DAX review home"
+        ><span class="brand-mark" aria-hidden="true">D</span> DAX</a
+      >
+      <span class="app-name">Review workspace</span>
+      <button id="refresh" class="action" type="button">Refresh</button>
+    </header>
+
+    <div class="workspace">
+      <aside class="sidebar" aria-label="Worker runs">
+        <div class="sidebar-head">
+          <h2>Worker runs</h2>
+          <p id="queue-status" role="status">Loading runs…</p>
+        </div>
+        <nav id="run-list" aria-label="Run history"></nav>
+      </aside>
+
+      <main id="main">
+        <div id="notice" class="empty" role="status">Loading workspace…</div>
+        <article id="review" hidden>
+          <div class="run-header">
+            <p id="repository" class="repo"></p>
+            <h1 id="intent"></h1>
+            <div class="run-meta">
+              <span id="status" class="pill"></span>
+              <time id="created"></time>
+              <code id="run-id"></code>
+            </div>
+            <div id="run-error" class="callout error" hidden></div>
+          </div>
+
+          <div class="tabs" aria-label="Run sections">
+            <button type="button" data-view="changes" aria-pressed="true" aria-controls="changes">
+              Changes <span id="change-count"></span>
+            </button>
+            <button type="button" data-view="checks" aria-pressed="false" aria-controls="checks">
+              Checks <span id="check-count"></span>
+            </button>
+            <button type="button" data-view="approval" aria-pressed="false" aria-controls="approval">Approval</button>
+          </div>
+          <section id="changes" class="view" aria-label="Changes">
+            <div id="patch-panel" class="panel">
+              <div class="panel-head">
+                <h2>Saved patch</h2>
+                <a id="patch-download" class="action" download="dax-review.patch" hidden>Download patch</a>
+              </div>
+              <div id="file-list"></div>
+              <div id="patch"></div>
+            </div>
+          </section>
+          <section id="checks" class="view" aria-label="Checks" hidden></section>
+          <section id="approval" class="view" aria-label="Approval" hidden></section>
+        </article>
+      </main>
+    </div>
+  </body>
+</html>

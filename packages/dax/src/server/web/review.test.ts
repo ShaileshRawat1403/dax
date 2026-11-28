@@ -1,0 +1,164 @@
+import { expect, test } from "bun:test"
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { compileWithRunId } from "@/execution/compiler"
+import { ContractGuardian } from "@/execution/contract-guardian"
+import { Instance } from "@/project/instance"
+import { Session } from "@/session"
+import {
+  addApprovalEvent,
+  appendEventOnly,
+  createEventAuthorityRun,
+  transitionEventAuthority,
+} from "@/state/events/event-transitions"
+import { Storage } from "@/storage/storage"
+import { setLaunchDirectory } from "../directory-boundary"
+import { Server } from "../server"
+
+const patch = [
+  "diff --git a/src/retry.ts b/src/retry.ts",
+  "--- a/src/retry.ts",
+  "+++ b/src/retry.ts",
+  "@@ -1 +1 @@",
+  "-export const attempts = 1",
+  "+export const attempts = 3",
+  "",
+].join("\n")
+
+async function seedWorkerRun(directory: string, failure?: { code: string; message: string }) {
+  return Instance.provide({
+    directory,
+    async fn() {
+      const run = await Session.create({ title: "Retry transient network failures" })
+      const { contract } = compileWithRunId(
+        {
+          request: {
+            intent: { input: "Retry transient network failures", repoPath: directory },
+            workflowHint: "worker_run",
+            personaPreset: { personaId: "worker", providerHint: "worker:codex" },
+          },
+        },
+        run.id,
+      )
+      await ContractGuardian.create(run.id, contract)
+      await Storage.write(["run_meta", Instance.project.id, run.id], {
+        sourceSystem: "cli",
+        workflowClass: "worker_run",
+      })
+      await createEventAuthorityRun(run.id, contract.contractId)
+      await transitionEventAuthority(run.id, "queued", "execution_queued", {})
+      await transitionEventAuthority(run.id, "running", "execution_started", {})
+      await appendEventOnly(run.id, "mutation_recorded", { receiptIds: [], changedPaths: ["src/retry.ts"] })
+      await appendEventOnly(run.id, "verification_recorded", {
+        status: "passed",
+        receipts: [],
+        checks: [
+          {
+            id: "unit-tests",
+            kind: "test",
+            label: "Unit tests",
+            command: "bun test",
+            cwd: directory,
+            required: true,
+            risk: "low",
+            exitCode: 0,
+            status: "passed",
+            startedAt: "2026-01-01T00:00:00.000Z",
+            finishedAt: "2026-01-01T00:00:01.000Z",
+            durationMs: 1000,
+            stdoutPreview: "12 tests passed",
+            stderrPreview: "",
+          },
+        ],
+      })
+      if (failure) {
+        await transitionEventAuthority(run.id, "failed", "run_failed", { error: { ...failure, retryable: false } })
+        return run.id
+      }
+      await appendEventOnly(run.id, "draft_created", { draftId: "draft_review", type: "patch", content: patch })
+      await addApprovalEvent(run.id, "apr_review", {
+        approvalType: "patch_apply",
+        title: "Approve governed worker changes",
+        reason: "The worker produced a patch which requires review.",
+        expectedConsequence: "The reviewed patch becomes an approved artifact.",
+        source: "workflow",
+      })
+      return run.id
+    },
+  })
+}
+
+test("web review reads a project's durable worker review and serves the browser assets", async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "dax-web-review-")))
+  const previousHome = process.env.DAX_TEST_HOME
+  process.env.DAX_TEST_HOME = root
+  const directory = path.join(root, "fixture-project")
+  const other = path.join(root, "other-project")
+  try {
+    for (const [location, initialCommit] of [
+      [directory, "review"],
+      [other, "other"],
+    ]) {
+      await mkdir(location)
+      expect(Bun.spawnSync(["git", "init", "--quiet", location]).exitCode).toBe(0)
+      expect(
+        Bun.spawnSync([
+          "git",
+          "-C",
+          location,
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.invalid",
+          "commit",
+          "--quiet",
+          "--allow-empty",
+          "-m",
+          initialCommit,
+        ]).exitCode,
+      ).toBe(0)
+    }
+    const runId = await seedWorkerRun(directory)
+    const failure = {
+      code: "verification_changed_checkout",
+      message: "Verification changed a tracked file.",
+    }
+    const failedRunId = await seedWorkerRun(directory, failure)
+    await setLaunchDirectory(directory)
+    const app = Server.App()
+    const read = (route: string) => app.request(`http://localhost:4096${route}`)
+    const page = await read("/review")
+    expect(page.status).toBe(200)
+    expect(page.headers.get("content-security-policy")).toContain("script-src 'self'")
+    expect(await page.text()).toContain("Review workspace")
+    expect((await read("/review/review.js")).headers.get("content-type")).toContain("text/javascript")
+    expect((await read("/review/review.css")).headers.get("content-type")).toContain("text/css")
+
+    const list = await (await read("/review/runs")).json()
+    expect(list.activeRuns).toContainEqual(expect.objectContaining({ runId, status: "waiting_approval" }))
+    expect(list.recentRuns).toContainEqual(expect.objectContaining({ runId: failedRunId, status: "failed" }))
+    const failed = await read(`/review/runs/${failedRunId}`)
+    expect(await failed.json()).toMatchObject({ status: "failed", error: failure, patch: null, approvals: [] })
+    const detail = await read(`/review/runs/${runId}`)
+    expect(detail.headers.get("cache-control")).toBe("no-store")
+    expect(await detail.json()).toMatchObject({
+      kind: "worker_review",
+      runId,
+      status: "waiting_approval",
+      changes: ["src/retry.ts"],
+      patch,
+      verification: { checks: [{ status: "passed", command: "bun test" }] },
+      approvals: [{ status: "pending", expectedConsequence: "The reviewed patch becomes an approved artifact." }],
+    })
+
+    await setLaunchDirectory(other)
+    expect((await read(`/review/runs/${runId}`)).status).toBe(404)
+  } finally {
+    await setLaunchDirectory(process.cwd())
+    await Instance.disposeAll()
+    if (previousHome === undefined) delete process.env.DAX_TEST_HOME
+    else process.env.DAX_TEST_HOME = previousHome
+    await rm(root, { force: true, recursive: true })
+  }
+})

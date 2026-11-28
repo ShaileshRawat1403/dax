@@ -1,3 +1,4 @@
+import { WebReviewRoutes } from "./web/review"
 import { BusEvent } from "@/bus/bus-event"
 import { Bus } from "@/bus"
 import { Log } from "../util/log"
@@ -229,6 +230,7 @@ export namespace Server {
         .route("/experimental", ExperimentalRoutes())
         .route("/session", SessionRoutes())
         .route("/runs", RunRoutes())
+        .route("/review", WebReviewRoutes())
         .route("/rao", RaoRoutes())
         .route("/soothsayer", SoothsayerRoutes())
         .route("/flowright", FlowrightRoutes())

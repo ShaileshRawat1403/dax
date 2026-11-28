@@ -57,6 +57,7 @@ import {
   buildRunInspectorProjectionV1,
   legacyUnsupported,
   type RunInspectorReadResultV1,
+  type RunInspectorProjectionV1,
 } from "./run-inspector-projection"
 
 type RunMeta = {
@@ -1371,7 +1372,43 @@ export namespace RunGateway {
    * when this invocation validated one canonical event snapshot and returns
    * its sequence/cursor.
    */
-  export async function getInspectorProjection(runId: string): Promise<RunInspectorReadResultV1> {
+  export function getInspectorProjection(runId: string): Promise<RunInspectorReadResultV1> {
+    return inspectRun(runId, (projection) => projection)
+  }
+
+  export async function getWorkerReview(runId: string) {
+    // Canonical events are stored by run ID. First confirm the session belongs
+    // to the project selected by the server's directory middleware.
+    await Session.get(runId)
+
+    return inspectRun(runId, (projection, state) => {
+      if (projection.contract.workflowClass !== "worker_run") return { kind: "not_worker" as const }
+      return {
+        kind: "worker_review" as const,
+        runId,
+        status: projection.canonicalStatus,
+        intent: projection.invocationIntent.intent,
+        repository: projection.invocationIntent.repoPath,
+        createdAt: projection.contract.createdAt,
+        changes: projection.mutationEvidence.changedPaths,
+        changeCount: projection.mutationEvidence.changedPathCount,
+        patch: state.draft?.type === "patch" ? state.draft.content : null,
+        verification: {
+          checks: projection.verificationEvidence.checks,
+          checksOmittedCount: projection.verificationEvidence.checksOmittedCount,
+        },
+        approvals: projection.approvals
+          .filter((approval) => approval.type === "patch_apply")
+          .map(({ status, title, reason, expectedConsequence }) => ({ status, title, reason, expectedConsequence })),
+        error: state.error ? { code: state.error.code, message: state.error.message } : null,
+      }
+    })
+  }
+
+  async function inspectRun<T>(
+    runId: string,
+    present: (projection: RunInspectorProjectionV1, state: CanonicalRunState) => T,
+  ): Promise<T | Exclude<RunInspectorReadResultV1, RunInspectorProjectionV1>> {
     initialize()
 
     let authority: Awaited<ReturnType<typeof getRunAuthority>>
@@ -1432,7 +1469,7 @@ export namespace RunGateway {
     }
 
     try {
-      return buildRunInspectorProjectionV1({ runId, contract, state, events })
+      return present(buildRunInspectorProjectionV1({ runId, contract, state, events }), state)
     } catch {
       // Schema/projection failures are evidence that the supposedly canonical
       // snapshot cannot be read truthfully, not a reason to offer a partial
@@ -1822,13 +1859,13 @@ export namespace RunGateway {
     }
   }
 
-  export async function getOverview(limit = 25): Promise<RunOverviewResponse> {
+  export async function getOverview(limit = 25, workflowClass?: "worker_run"): Promise<RunOverviewResponse> {
     initialize()
 
     const runIds: string[] = []
     for await (const session of Session.list()) {
       const meta = await readRunMeta(session.id)
-      if (!meta?.sourceSystem) continue
+      if (!meta?.sourceSystem || (workflowClass && meta.workflowClass !== workflowClass)) continue
       runIds.push(session.id)
     }
 
@@ -1843,10 +1880,15 @@ export namespace RunGateway {
       .filter((item) => {
         if (!["created", "queued", "running", "waiting_approval"].includes(item.status)) return false
         const ageMs = now - Date.parse(item.updatedAt)
-        if (item.status === "waiting_approval" && ageMs > STALE_THRESHOLD_MS) return false
+        if (!workflowClass && item.status === "waiting_approval" && ageMs > STALE_THRESHOLD_MS) return false
         return true
       })
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .sort((a, b) => {
+        const reviewPriority = workflowClass
+          ? Number(b.status === "waiting_approval") - Number(a.status === "waiting_approval")
+          : 0
+        return reviewPriority || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+      })
       .slice(0, limit)
 
     const recentRuns = listItems
