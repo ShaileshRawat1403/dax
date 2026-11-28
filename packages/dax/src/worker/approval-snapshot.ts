@@ -1,5 +1,8 @@
 import { z } from "zod"
-import { checkoutGit, spawnCheckoutGit } from "./checkout-git"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import path from "node:path"
+import { checkoutGit, hostGitEnv, spawnCheckoutGit } from "./checkout-git"
 
 /**
  * The exact change a worker run presents for approval, as git objects.
@@ -26,15 +29,84 @@ export function snapshotRefs(runId: string) {
   return { base: `refs/dax/runs/${runId}/base`, reviewed: `refs/dax/runs/${runId}/reviewed` }
 }
 
-async function git(checkoutPath: string, args: string[], stdin?: string) {
-  const proc = spawnCheckoutGit(checkoutPath, args, stdin)
+/**
+ * Why DAX refuses to present a captured change, before any approval exists.
+ * The run fails with this code and nothing is pinned.
+ */
+export class SnapshotRefusal extends Error {
+  constructor(
+    readonly code: "unsupported_encoding" | "review_patch_mismatch",
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true })
+
+/** Text from git bytes, or null when the bytes are not valid UTF-8. Never substitutes characters. */
+function utf8OrNull(bytes: Uint8Array): string | null {
+  try {
+    return strictUtf8.decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+/** A readable, lossless rendering of bytes that are not UTF-8: ASCII kept, other bytes as \xNN. */
+function escapeBytes(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) =>
+    byte >= 0x20 && byte < 0x7f ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, "0")}`,
+  ).join("")
+}
+
+/** Run git on a recorded checkout and keep stdout as bytes. */
+async function gitBytes(
+  checkoutPath: string,
+  args: string[],
+  stdin?: string | Uint8Array,
+  env?: Record<string, string>,
+): Promise<Uint8Array> {
+  const proc = spawnCheckoutGit(checkoutPath, args, stdin, env)
   const [exitCode, stdout, stderr] = await Promise.all([
     proc.exited,
-    new Response(proc.stdout).text(),
+    new Response(proc.stdout).arrayBuffer(),
     new Response(proc.stderr).text(),
   ])
   if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr.trim()}`)
-  return stdout
+  return new Uint8Array(stdout)
+}
+
+/** For git output that is ASCII by construction (object ids, ref names). */
+async function gitAscii(checkoutPath: string, args: string[], stdin?: string, env?: Record<string, string>) {
+  const bytes = await gitBytes(checkoutPath, args, stdin, env)
+  const text = utf8OrNull(bytes)
+  if (text === null) throw new Error(`git ${args.join(" ")} returned bytes that are not text`)
+  return text
+}
+
+/** NUL-separated paths from `-z` output, refused rather than guessed when one is not UTF-8. */
+function decodePaths(bytes: Uint8Array): string[] {
+  const paths: string[] = []
+  const unsupported: string[] = []
+  let start = 0
+  for (let i = 0; i <= bytes.length; i++) {
+    if (i < bytes.length && bytes[i] !== 0) continue
+    if (i > start) {
+      const raw = bytes.subarray(start, i)
+      const text = utf8OrNull(raw)
+      if (text === null) unsupported.push(escapeBytes(raw))
+      else paths.push(text)
+    }
+    start = i + 1
+  }
+  if (unsupported.length > 0) {
+    throw new SnapshotRefusal(
+      "unsupported_encoding",
+      `The change includes file names that are not valid UTF-8 (${unsupported.join(", ")}). DAX cannot show them faithfully for review yet, so it will not ask for approval.`,
+    )
+  }
+  return paths
 }
 
 /** Options that make patch text depend only on the two objects, not on user diff settings. */
@@ -61,19 +133,27 @@ export async function captureSnapshot(checkoutPath: string): Promise<ApprovalSna
   if (!record) {
     throw new Error(`No trusted git record for checkout ${checkoutPath}; DAX will not capture it.`)
   }
-  await git(checkoutPath, ["add", "-A"])
-  const tree = (await git(checkoutPath, ["write-tree"])).trim()
+  await gitBytes(checkoutPath, ["add", "-A"])
+  const tree = (await gitAscii(checkoutPath, ["write-tree"])).trim()
   return ApprovalSnapshotSchema.parse({ baseCommit: record.baseCommit, tree })
 }
 
-/** The patch and changed paths from base to tree, binary content included. */
+/**
+ * The patch and changed paths from base to tree, binary content included.
+ *
+ * Git output stays bytes until it is known to be representable: the patch
+ * must be valid UTF-8 (a Latin-1 text file, for example, is not), and so must
+ * every path. Otherwise the run is refused before approval rather than shown
+ * with substituted characters. An accepted patch is then applied to the base
+ * in a scratch index and must rebuild exactly the captured tree.
+ */
 export async function renderSnapshot(
   checkoutPath: string,
   snapshot: ApprovalSnapshot,
 ): Promise<{ content: string; changedPaths: string[] }> {
-  const [content, names] = await Promise.all([
-    git(checkoutPath, [...PATCH_ARGS, "-p", "--binary", snapshot.baseCommit, snapshot.tree]),
-    git(checkoutPath, [
+  const [patch, names] = await Promise.all([
+    gitBytes(checkoutPath, [...PATCH_ARGS, "-p", "--binary", snapshot.baseCommit, snapshot.tree]),
+    gitBytes(checkoutPath, [
       ...PATCH_ARGS.slice(0, 3),
       "-r",
       "--no-renames",
@@ -83,12 +163,57 @@ export async function renderSnapshot(
       snapshot.tree,
     ]),
   ])
-  return { content, changedPaths: names.split("\0").filter(Boolean) }
+  const changedPaths = decodePaths(names)
+  const content = utf8OrNull(patch)
+  if (content === null) {
+    const offenders = await pathsWithNonUtf8Content(checkoutPath, snapshot, changedPaths)
+    throw new SnapshotRefusal(
+      "unsupported_encoding",
+      `The change includes text that is not valid UTF-8 (${offenders.join(", ") || "patch text"}). DAX cannot show it faithfully for review yet, so it will not ask for approval.`,
+    )
+  }
+  await requirePatchRebuildsTree(checkoutPath, snapshot, patch)
+  return { content, changedPaths }
+}
+
+async function pathsWithNonUtf8Content(checkoutPath: string, snapshot: ApprovalSnapshot, paths: string[]) {
+  const offenders: string[] = []
+  for (const file of paths) {
+    for (const rev of [snapshot.baseCommit, snapshot.tree]) {
+      const bytes = await gitBytes(checkoutPath, ["cat-file", "blob", `${rev}:${file}`]).catch(() => null)
+      if (bytes && utf8OrNull(bytes) === null) {
+        offenders.push(file)
+        break
+      }
+    }
+  }
+  return offenders
+}
+
+/** Apply the exact patch bytes to the base in a scratch index; the result must be the captured tree. */
+async function requirePatchRebuildsTree(checkoutPath: string, snapshot: ApprovalSnapshot, patch: Uint8Array) {
+  const scratch = mkdtempSync(path.join(tmpdir(), "dax-review-check-"))
+  try {
+    const env = { GIT_INDEX_FILE: path.join(scratch, "index") }
+    await gitBytes(checkoutPath, ["read-tree", snapshot.baseCommit], undefined, env)
+    if (patch.length > 0) {
+      await gitBytes(checkoutPath, ["apply", "--cached", "--binary", "--whitespace=nowarn", "-"], patch, env)
+    }
+    const rebuilt = (await gitAscii(checkoutPath, ["write-tree"], undefined, env)).trim()
+    if (rebuilt !== snapshot.tree) {
+      throw new SnapshotRefusal(
+        "review_patch_mismatch",
+        `The review patch rebuilds tree ${rebuilt}, not the captured tree ${snapshot.tree}, so DAX will not ask for approval.`,
+      )
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 }
 
 /** Paths whose content differs between two trees. */
 export async function pathsChangedBetween(checkoutPath: string, from: string, to: string): Promise<string[]> {
-  const names = await git(checkoutPath, [
+  const names = await gitBytes(checkoutPath, [
     ...PATCH_ARGS.slice(0, 3),
     "-r",
     "--no-renames",
@@ -97,7 +222,18 @@ export async function pathsChangedBetween(checkoutPath: string, from: string, to
     from,
     to,
   ])
-  return names.split("\0").filter(Boolean)
+  // These names only describe a refusal, so keep every path, escaping any that are not UTF-8.
+  const out: string[] = []
+  let start = 0
+  for (let i = 0; i <= names.length; i++) {
+    if (i < names.length && names[i] !== 0) continue
+    if (i > start) {
+      const raw = names.subarray(start, i)
+      out.push(utf8OrNull(raw) ?? escapeBytes(raw))
+    }
+    start = i + 1
+  }
+  return out
 }
 
 /**
@@ -114,7 +250,7 @@ export async function pinSnapshot(checkoutPath: string, snapshot: ApprovalSnapsh
   }
   const refs = snapshotRefs(record.runId)
   try {
-    await git(
+    await gitAscii(
       checkoutPath,
       ["update-ref", "--stdin"],
       `start\ncreate ${refs.base} ${snapshot.baseCommit}\ncreate ${refs.reviewed} ${snapshot.tree}\nprepare\ncommit\n`,
@@ -126,9 +262,8 @@ export async function pinSnapshot(checkoutPath: string, snapshot: ApprovalSnapsh
   }
 }
 
-async function readPins(checkoutPath: string, runId: string) {
+function parsePins(runId: string, out: string) {
   const refs = snapshotRefs(runId)
-  const out = await git(checkoutPath, ["for-each-ref", "--format=%(refname) %(objectname)", `refs/dax/runs/${runId}/`])
   const values = new Map(
     out
       .split("\n")
@@ -136,4 +271,56 @@ async function readPins(checkoutPath: string, runId: string) {
       .map((line) => line.split(" ") as [string, string]),
   )
   return { base: values.get(refs.base), reviewed: values.get(refs.reviewed) }
+}
+
+async function readPins(checkoutPath: string, runId: string) {
+  return parsePins(
+    runId,
+    await gitAscii(checkoutPath, ["for-each-ref", "--format=%(refname) %(objectname)", `refs/dax/runs/${runId}/`]),
+  )
+}
+
+async function repoGit(repoPath: string, args: string[], stdin?: string) {
+  const proc = Bun.spawn(["git", "-C", repoPath, ...args], {
+    env: hostGitEnv(),
+    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const [exitCode, stdout, stderr] = await Promise.all([
+    proc.exited,
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ])
+  if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr.trim()}`)
+  return stdout
+}
+
+/**
+ * Remove a run's pins, only if they still hold exactly the given snapshot.
+ *
+ * For a run that pinned its snapshot but then failed before presenting it
+ * (the draft or the approval request was not recorded). Works from the user's
+ * repository, so it also applies after the checkout is gone. Safe to repeat:
+ * pins already removed are fine; a pin holding anything else is left in place
+ * and reported, never overwritten or deleted.
+ */
+export async function releaseSnapshotPins(repoPath: string, runId: string, snapshot: ApprovalSnapshot): Promise<void> {
+  const refs = snapshotRefs(runId)
+  const current = parsePins(
+    runId,
+    await repoGit(repoPath, ["for-each-ref", "--format=%(refname) %(objectname)", `refs/dax/runs/${runId}/`]),
+  )
+  const expected = { base: snapshot.baseCommit, reviewed: snapshot.tree }
+  const deletes: string[] = []
+  for (const key of ["base", "reviewed"] as const) {
+    const value = current[key]
+    if (value === undefined) continue
+    if (value !== expected[key]) {
+      throw new Error(`${refs[key]} holds ${value}, not ${expected[key]}; DAX left it in place`)
+    }
+    deletes.push(`delete ${refs[key]} ${value}`)
+  }
+  if (deletes.length === 0) return
+  await repoGit(repoPath, ["update-ref", "--stdin"], `start\n${deletes.join("\n")}\nprepare\ncommit\n`)
 }

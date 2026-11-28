@@ -1,12 +1,16 @@
 // Load the registry first: entering through worker-run alone hits an existing
 // circular import (registry -> worker-run).
 import "./registry"
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import os from "os"
 import path from "path"
 import { randomBytes, randomUUID } from "node:crypto"
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs"
-import { WorkerRunEffects } from "./worker-run"
+import { WorkerRunEffects, WorkerRunWorkflow } from "./worker-run"
+import { createWorkflow } from "./registry"
+import { Instance } from "@/project/instance"
+import { RunLifecycle } from "@/state/run-lifecycle"
+import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { cleanupHarnessRuns, firstEventByType, runWorkflowAndCaptureEvents } from "./workflow-event-harness"
 import { ExecutionContract } from "@/execution/execution-contract"
 import type { RuntimePolicy } from "@/execution/execution-contract"
@@ -288,5 +292,205 @@ describe("worker_run approval snapshot", () => {
 
     expect(result.state?.status).toBe("waiting_approval")
     expect(pins(repo, run.runId)).toContain("/reviewed ")
+  })
+})
+
+/** Apply a review patch to the base in a scratch index and return the tree it builds. */
+function rebuild(repo: string, base: string, patch: string): string {
+  const scratch = mkdtempSync(path.join(testHome, "rebuild-"))
+  const env = { GIT_INDEX_FILE: path.join(scratch, "index") }
+  gitRaw(repo, ["read-tree", base], env)
+  const file = path.join(scratch, "draft.patch")
+  writeFileSync(file, patch)
+  gitRaw(repo, ["apply", "--cached", "--binary", file], env)
+  return gitRaw(repo, ["write-tree"], env).toString().trim()
+}
+
+/** Whether this filesystem accepts a file name that is not valid UTF-8 (Linux does; APFS does not). */
+const nonUtf8NamesSupported = (() => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "dax-name-probe-"))
+  try {
+    writeFileSync(Buffer.concat([Buffer.from(dir + "/caf"), Buffer.from([0xe9])]), "x")
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})()
+
+describe("worker_run review patch encoding", () => {
+  test("accepts UTF-8 text and file names, and the patch rebuilds the pinned tree", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set({
+      async runWorker(_invocation, cwd) {
+        writeFileSync(path.join(cwd, "src", "naïve-ü.txt"), "café crème ☕ 日本\n")
+        writeFileSync(path.join(cwd, "src", "math.ts"), "export const add = (a: number, b: number) => a + b // ½\n")
+        return workerResult
+      },
+      runVerification: async (check) => passed(check),
+    })
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+
+    expect(result.state?.status).toBe("waiting_approval")
+    const snapshot = recordedSnapshot(result.events)!
+    expect(
+      (firstEventByType(result.events, "mutation_recorded")!.payload as { changedPaths: string[] }).changedPaths,
+    ).toContain("src/naïve-ü.txt")
+    const draft = (firstEventByType(result.events, "draft_created")!.payload as { content: string }).content
+    expect(draft).not.toContain("\uFFFD")
+    expect(rebuild(repo, snapshot.baseCommit, draft)).toBe(snapshot.tree)
+  })
+
+  test("refuses Latin-1 text before approval instead of substituting characters", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set({
+      async runWorker(_invocation, cwd) {
+        // "café crème" in ISO-8859-1: 0xE9 and 0xE8 are not valid UTF-8 on their own.
+        writeFileSync(path.join(cwd, "src", "legacy.txt"), Buffer.from("caf\xe9 cr\xe8me\n", "latin1"))
+        return workerResult
+      },
+      runVerification: async (check) => passed(check),
+    })
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+
+    expect(result.state?.status).toBe("failed")
+    const failed = firstEventByType(result.events, "run_failed")!.payload as {
+      error: { code: string; message: string }
+    }
+    expect(failed.error.code).toBe("unsupported_encoding")
+    expect(failed.error.message).toContain("src/legacy.txt")
+    expect(firstEventByType(result.events, "mutation_recorded")).toBeUndefined()
+    expect(firstEventByType(result.events, "draft_created")).toBeUndefined()
+    expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+    expect(pins(repo, run.runId)).toBe("")
+  })
+
+  test.skipIf(!nonUtf8NamesSupported)("refuses a file name that is not UTF-8 before approval", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set({
+      async runWorker(_invocation, cwd) {
+        writeFileSync(
+          Buffer.concat([Buffer.from(path.join(cwd, "src", "caf")), Buffer.from([0xe9, 0x2e, 0x74, 0x78, 0x74])]),
+          "hello\n",
+        )
+        return workerResult
+      },
+      runVerification: async (check) => passed(check),
+    })
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+
+    expect(result.state?.status).toBe("failed")
+    const failed = firstEventByType(result.events, "run_failed")!.payload as {
+      error: { code: string; message: string }
+    }
+    expect(failed.error.code).toBe("unsupported_encoding")
+    expect(failed.error.message).toContain("src/caf\\xe9.txt")
+    expect(failed.error.message).not.toContain("\uFFFD")
+    expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+    expect(pins(repo, run.runId)).toBe("")
+  })
+})
+
+describe("worker_run pins across failures", () => {
+  function workerWithOneFile() {
+    return {
+      async runWorker(_invocation: unknown, cwd: string) {
+        writeFileSync(path.join(cwd, "src", "sub.ts"), "export const sub = (a: number, b: number) => a - b\n")
+        return workerResult
+      },
+      runVerification: async (check: CheckDefinition) => passed(check),
+    }
+  }
+
+  test("a failure after pinning, before the draft is saved, releases the pins", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    const createDraft = spyOn(RunLifecycle, "createDraft").mockRejectedValueOnce(new Error("draft store unavailable"))
+    let pinsBeforeDraft = ""
+    const pin = WorkerRunEffects.current.pinSnapshot
+    WorkerRunEffects.set({
+      ...workerWithOneFile(),
+      async pinSnapshot(checkoutPath, snapshot) {
+        await pin(checkoutPath, snapshot)
+        pinsBeforeDraft = pins(repo, run.runId)
+      },
+    })
+    try {
+      const result = await runWorkflowAndCaptureEvents({
+        workflowClass: "worker_run",
+        contract: run,
+        directory: workspace,
+      })
+      expect(pinsBeforeDraft).toContain("/reviewed ")
+      expect(result.state?.status).toBe("failed")
+      expect(
+        (firstEventByType(result.events, "run_failed")!.payload as { error: { message: string } }).error.message,
+      ).toContain("draft store unavailable")
+      expect(firstEventByType(result.events, "draft_created")).toBeUndefined()
+      expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+      expect(pins(repo, run.runId)).toBe("")
+    } finally {
+      createDraft.mockRestore()
+    }
+  })
+
+  test("a failure requesting approval after the draft releases the pins", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set(workerWithOneFile())
+    const create = spyOn(ApprovalTransitions, "create").mockRejectedValueOnce(new Error("approval store unavailable"))
+    try {
+      const result = await runWorkflowAndCaptureEvents({
+        workflowClass: "worker_run",
+        contract: run,
+        directory: workspace,
+      })
+      expect(firstEventByType(result.events, "approval_requested")).toBeUndefined()
+      expect(pins(repo, run.runId)).toBe("")
+    } finally {
+      create.mockRestore()
+    }
+  })
+
+  test("pins of a pending run and of an approved, unbranched run stay in place", async () => {
+    const repo = newRepo()
+    const run = contract(repo)
+    WorkerRunEffects.set(workerWithOneFile())
+    const result = await runWorkflowAndCaptureEvents({
+      workflowClass: "worker_run",
+      contract: run,
+      directory: workspace,
+    })
+    expect(result.state?.status).toBe("waiting_approval")
+    const pending = pins(repo, run.runId)
+    expect(pending).toContain("/reviewed ")
+
+    const approvalId = (firstEventByType(result.events, "approval_requested")!.payload as { approvalId: string })
+      .approvalId
+    await Instance.provide({
+      directory: workspace,
+      fn: async () => {
+        await ApprovalTransitions.approve(run.runId, approvalId, "tester")
+        const workflow = createWorkflow("worker_run", { runId: run.runId, contract: run }) as WorkerRunWorkflow
+        await workflow.resumeAfterApproval(approvalId, "approved")
+      },
+    })
+    expect(pins(repo, run.runId)).toBe(pending)
   })
 })

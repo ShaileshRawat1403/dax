@@ -33,7 +33,9 @@ import {
   captureSnapshot,
   pathsChangedBetween,
   pinSnapshot,
+  releaseSnapshotPins,
   renderSnapshot,
+  SnapshotRefusal,
   type ApprovalSnapshot,
 } from "@/worker/approval-snapshot"
 import {
@@ -112,6 +114,8 @@ export type WorkerRunEffectsShape = {
   changedBetween: (checkoutPath: string, fromTree: string, toTree: string) => Promise<string[]>
   /** Keep the base and the tree presented for approval after the checkout is removed. */
   pinSnapshot: (checkoutPath: string, snapshot: ApprovalSnapshot) => Promise<void>
+  /** Remove a run's pins if they still hold exactly this snapshot (from the user's repository). */
+  releasePins: (repoPath: string, runId: string, snapshot: ApprovalSnapshot) => Promise<void>
   /** DAX-owned verification command runner; injectable for workflow tests. */
   runVerification: (check: CheckDefinition) => Promise<CheckResult>
 }
@@ -242,6 +246,7 @@ const defaultEffects: WorkerRunEffectsShape = {
   },
   changedBetween: pathsChangedBetween,
   pinSnapshot,
+  releasePins: releaseSnapshotPins,
   runVerification: runSandboxedWorkerCheck,
 }
 
@@ -379,6 +384,7 @@ export class WorkerRunWorkflow {
     }
 
     const approvalResult = await this.executeRequestApproval(workerId)
+    if (!approvalResult.success) await this.releasePins()
     stepResults.push(approvalResult)
     if (!approvalResult.success) {
       return { success: false, stepResults, error: approvalResult.error ?? "request_approval failed" }
@@ -389,9 +395,29 @@ export class WorkerRunWorkflow {
   }
 
   private diffContent: string | null = null
+  /** Set once this run's snapshot is pinned; cleared when the pins are released. */
+  private pinned: { repoPath: string; snapshot: ApprovalSnapshot } | null = null
+
+  /**
+   * Release this run's pins when the run fails after pinning but before its
+   * change was presented (draft and approval request recorded). Failures are
+   * logged; the pins are then left for an explicit action.
+   */
+  private async releasePins(): Promise<void> {
+    const pinned = this.pinned
+    if (!pinned) return
+    this.pinned = null
+    await WorkerRunEffects.current.releasePins(pinned.repoPath, this.runId, pinned.snapshot).catch((error: unknown) => {
+      log.error("worker_run pin release failed", {
+        runId: this.runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }
 
   private async executeRunWorker(workerId: ExternalWorkerId, repoPath: string): Promise<WorkflowStepResult> {
     const stepId = `step_${Identifier.create("part", false)}`
+    let activeStepId = stepId
     await RunLifecycle.addStep(this.runId, stepId, `Run governed worker (${workerId})`, "executed")
     await RunLifecycle.startStep(this.runId, stepId)
 
@@ -546,6 +572,7 @@ export class WorkerRunWorkflow {
       const confirmStepId = `step_${Identifier.create("part", false)}`
       await RunLifecycle.addStep(this.runId, confirmStepId, "Confirm verified change", "executed")
       await RunLifecycle.startStep(this.runId, confirmStepId)
+      activeStepId = confirmStepId
       const after = WorkerPatchSchema.parse(await WorkerRunEffects.current.computeDiff(checkout.path))
       if (after.snapshot.tree !== patch.snapshot.tree || after.snapshot.baseCommit !== patch.snapshot.baseCommit) {
         const changed = await WorkerRunEffects.current.changedBetween(
@@ -560,11 +587,15 @@ export class WorkerRunWorkflow {
         return { stepId: confirmStepId, success: false, outputs: [], error: message }
       }
 
+      // Pin, then persist the draft. If anything fails between the two, the
+      // catch below releases the pins (compare-and-delete), so a change that
+      // was never presented does not stay pinned.
       await WorkerRunEffects.current.pinSnapshot(checkout.path, patch.snapshot)
-      await RunLifecycle.completeStep(this.runId, confirmStepId, [`tree:${patch.snapshot.tree}`])
+      this.pinned = { repoPath, snapshot: patch.snapshot }
 
       const draftId = `draft_${Identifier.create("session", false)}`
       await RunLifecycle.createDraft(this.runId, draftId, "patch", patch.content, undefined)
+      await RunLifecycle.completeStep(this.runId, confirmStepId, [`tree:${patch.snapshot.tree}`])
 
       log.info("run_worker completed", { runId: this.runId, workerId, diffBytes: patch.content.length })
       return {
@@ -580,9 +611,12 @@ export class WorkerRunWorkflow {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       log.error("run_worker failed", { runId: this.runId, workerId, error: message })
-      await RunLifecycle.failStep(this.runId, stepId, { code: "worker_failed", message })
-      await this.failRun("execution_error", message)
-      return { stepId, success: false, outputs: [], error: message }
+      await this.releasePins()
+      // A refusal to present the change keeps its own code; anything else is a worker failure.
+      const refusal = error instanceof SnapshotRefusal ? error.code : undefined
+      await RunLifecycle.failStep(this.runId, activeStepId, { code: refusal ?? "worker_failed", message })
+      await this.failRun(refusal ?? "execution_error", message)
+      return { stepId: activeStepId, success: false, outputs: [], error: message }
     } finally {
       // A failed cleanup leaves the checkout in the repository; say so rather
       // than swallowing it. The run's own outcome is already settled.

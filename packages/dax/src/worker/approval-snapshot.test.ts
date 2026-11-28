@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { forgetCheckoutGit, recordCheckoutGit } from "./checkout-git"
-import { captureSnapshot, pinSnapshot, renderSnapshot, snapshotRefs } from "./approval-snapshot"
+import { captureSnapshot, pinSnapshot, releaseSnapshotPins, renderSnapshot, snapshotRefs } from "./approval-snapshot"
 
 const root = mkdtempSync(join(tmpdir(), "dax-approval-snapshot-"))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -90,5 +90,31 @@ describe("approval snapshot", () => {
     forgetCheckoutGit(checkout)
     expect(await rejection(captureSnapshot(checkout))).toContain("No trusted git record")
     expect(await rejection(pinSnapshot(checkout, snapshot))).toContain("No trusted git record")
+  })
+
+  test("releasing pins is safe to repeat, allows a retry, and never removes pins holding other objects", async () => {
+    const { repo, checkout } = await recordedCheckout("release", "run_release")
+    try {
+      writeFileSync(join(checkout, "a.txt"), "two\n")
+      const snapshot = await captureSnapshot(checkout)
+      await pinSnapshot(checkout, snapshot)
+
+      await releaseSnapshotPins(repo, "run_release", snapshot)
+      await releaseSnapshotPins(repo, "run_release", snapshot)
+      expect(git(repo, "for-each-ref", "refs/dax/runs/run_release/")).toBe("")
+
+      // A retry can pin the same snapshot again.
+      await pinSnapshot(checkout, snapshot)
+      expect(git(repo, "rev-parse", "refs/dax/runs/run_release/reviewed")).toBe(snapshot.tree)
+
+      // A pin that now holds something else is reported and kept.
+      git(repo, "update-ref", "refs/dax/runs/run_release/reviewed", snapshot.baseCommit + "^{tree}")
+      const moved = git(repo, "rev-parse", "refs/dax/runs/run_release/reviewed")
+      expect(await rejection(releaseSnapshotPins(repo, "run_release", snapshot))).toContain("left it in place")
+      expect(git(repo, "rev-parse", "refs/dax/runs/run_release/reviewed")).toBe(moved)
+      expect(git(repo, "rev-parse", "refs/dax/runs/run_release/base")).toBe(snapshot.baseCommit)
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
   })
 })

@@ -137,7 +137,13 @@ export function checkoutGit(checkoutPath: string): CheckoutGit | undefined {
  * Run git on the host against a recorded checkout, with its git dir and work
  * tree named explicitly. Without a record this throws before git is started.
  */
-export function spawnCheckoutGit(checkoutPath: string, args: string[], stdin?: string) {
+export function spawnCheckoutGit(
+  checkoutPath: string,
+  args: string[],
+  stdin?: string | Uint8Array,
+  /** Extra variables set after hostGitEnv; used only for a DAX-owned scratch index. */
+  env: Record<string, string> = {},
+) {
   const record = checkoutGit(checkoutPath)
   if (!record) {
     throw new Error(
@@ -146,8 +152,8 @@ export function spawnCheckoutGit(checkoutPath: string, args: string[], stdin?: s
   }
   return Bun.spawn(["git", `--git-dir=${record.gitDir}`, `--work-tree=${record.workTree}`, ...args], {
     cwd: record.workTree,
-    env: hostGitEnv(),
-    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+    env: { ...hostGitEnv(), ...env },
+    stdin: stdin === undefined ? "ignore" : typeof stdin === "string" ? new TextEncoder().encode(stdin) : stdin,
     stdout: "pipe",
     stderr: "pipe",
   })
