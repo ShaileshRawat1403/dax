@@ -50,6 +50,18 @@ jobs:
             choco install ripgrep -y --no-progress
           fi
 
+      - name: Install bubblewrap
+        # Governed workers on Linux run inside bwrap. The real-sandbox tests in
+        # worker-sandbox.linux.test.ts need it; DAX_REQUIRE_REAL_SANDBOX below
+        # makes them fail rather than skip if it cannot run.
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 23.10+ restricts unprivileged user namespaces through
+          # AppArmor, which bwrap needs. Lift it on this ephemeral runner only.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-all true
+
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
@@ -82,6 +94,8 @@ jobs:
         run: bun run lint
 
       - name: Test
+        env:
+          DAX_REQUIRE_REAL_SANDBOX: ${{ runner.os == 'Linux' && '1' || '0' }}
         run: bun run test --coverage
 
       - name: Smoke evals

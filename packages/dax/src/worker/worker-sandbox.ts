@@ -1,6 +1,6 @@
 import os from "node:os"
-import { basename, dirname, join, posix } from "node:path"
-import { realpathSync } from "node:fs"
+import { basename, dirname, join, posix, resolve } from "node:path"
+import { readFileSync, realpathSync, statSync } from "node:fs"
 import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
 import { Shell } from "@/shell/shell"
 import {
@@ -19,9 +19,25 @@ export type WorkerSandboxPlan = {
   summary: string
 }
 
+/**
+ * Why worker isolation is unavailable. Each cause has its own next step: a
+ * missing tool needs installing, but an installed tool that fails its probe
+ * needs the host fixed, and telling that user to install it again is wrong.
+ */
+export type WorkerSandboxUnavailableCause = "unsupported_platform" | "provider_missing" | "probe_failed"
+
 export type WorkerSandboxCheck =
   | { available: true; provider: WorkerSandboxProvider; summary: string }
-  | { available: false; reason: string; remedy: string }
+  | { available: false; cause: WorkerSandboxUnavailableCause; reason: string; remedy: string }
+
+class WorkerSandboxUnavailableError extends Error {
+  constructor(
+    readonly unavailableCause: Exclude<WorkerSandboxUnavailableCause, "probe_failed">,
+    message: string,
+  ) {
+    super(message)
+  }
+}
 
 type Platform = "darwin" | "linux" | "win32" | string
 type Which = (binary: string) => string | null
@@ -107,6 +123,75 @@ export function sensitiveReadPaths(home: string = os.homedir()): SensitiveReadPa
   ]
 }
 
+/** What a host path is right now, following symlinks; null when it does not exist. */
+export type HostPathInfo = { kind: "dir" | "file"; realPath: string }
+export type InspectHostPath = (path: string) => HostPathInfo | null
+
+export function inspectHostPath(path: string): HostPathInfo | null {
+  try {
+    const stat = statSync(path)
+    return { kind: stat.isDirectory() ? "dir" : "file", realPath: realpathSync(path) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * bubblewrap masks for the credential stores that exist on this host.
+ *
+ * bwrap must create a mount point for every mask, and it cannot create one
+ * inside the read-only host bind, so masking a path that does not exist fails
+ * the whole sandbox. A missing store has nothing to read, and the worker cannot
+ * create it because the host root is read-only inside the sandbox, so skipping
+ * it costs no isolation.
+ *
+ * Masks target the resolved path and use the type found on disk rather than the
+ * deny-list's expected type: a symlinked store (a dotfiles-managed ~/.aws, say)
+ * is hidden at its real location, which also hides it through the symlink, and
+ * a store that is a file where a dir was expected still gets masked.
+ *
+ * Known limit: the set is fixed when the plan is built. A credential store the
+ * host creates while a worker is already running is not masked for that run.
+ */
+export function linuxSecretMasks(sensitive: SensitiveReadPath[], inspect: InspectHostPath = inspectHostPath): string[] {
+  const masked = new Set<string>()
+  const args: string[] = []
+  for (const entry of sensitive) {
+    const found = inspect(entry.path)
+    if (!found || masked.has(found.realPath)) continue
+    masked.add(found.realPath)
+    args.push(...(found.kind === "dir" ? ["--tmpfs", found.realPath] : ["--ro-bind", "/dev/null", found.realPath]))
+  }
+  return args
+}
+
+/**
+ * The shared git dir of a linked worktree, when it lives under /tmp.
+ *
+ * The sandbox gives the worker a private, empty /tmp. A checkout under /tmp is
+ * bound back in explicitly, but a worktree's `.git` file points at the main
+ * repository's git dir, which would stay hidden and leave git unusable inside
+ * the checkout. Binding that dir read-only restores what a checkout anywhere
+ * else already sees through the read-only host bind.
+ */
+export function tmpGitCommonDir(cwd: string): string | null {
+  try {
+    const pointer = readFileSync(join(cwd, ".git"), "utf8").match(/^gitdir:\s*(.+)$/m)
+    if (!pointer) return null
+    const gitDir = resolve(cwd, pointer[1].trim())
+    let commonDir = gitDir
+    try {
+      commonDir = resolve(gitDir, readFileSync(join(gitDir, "commondir"), "utf8").trim())
+    } catch {
+      // No commondir file: the gitdir itself is the shared dir.
+    }
+    const real = realpathSync(commonDir)
+    return real === "/tmp" || real.startsWith("/tmp/") ? real : null
+  } catch {
+    return null
+  }
+}
+
 function macProfile(
   cwd: string,
   network: WorkerSandboxNetwork,
@@ -152,6 +237,8 @@ export function buildWorkerSandboxPlan(input: {
   sensitive?: SensitiveReadPath[]
   /** Worker-owned state dirs (e.g. ~/.codex) that must be writable at init. */
   writableStatePaths?: string[]
+  /** Host path inspection for the Linux credential masks; injectable for tests. */
+  inspectPath?: InspectHostPath
 }): WorkerSandboxPlan {
   const platform = input.platform ?? process.platform
   const which = input.which ?? Bun.which
@@ -161,7 +248,10 @@ export function buildWorkerSandboxPlan(input: {
   if (platform === "darwin") {
     const binary = which("sandbox-exec")
     if (!binary) {
-      throw new Error("DAX governed workers require macOS sandbox-exec, but it is unavailable.")
+      throw new WorkerSandboxUnavailableError(
+        "provider_missing",
+        "DAX governed workers require macOS sandbox-exec, but it is unavailable.",
+      )
     }
     return {
       provider: "seatbelt",
@@ -174,20 +264,21 @@ export function buildWorkerSandboxPlan(input: {
   if (platform === "linux") {
     const binary = which("bwrap")
     if (!binary) {
-      throw new Error("DAX governed workers require bubblewrap (`bwrap`) on Linux.")
+      throw new WorkerSandboxUnavailableError(
+        "provider_missing",
+        "DAX governed workers require bubblewrap (`bwrap`) on Linux, but it is not installed.",
+      )
     }
     const networkArgs = input.network === "full" ? ["--share-net"] : []
-    // Mask credential stores after the read-only host bind. Dirs get an empty
-    // tmpfs; single-file secrets get /dev/null bound over them. The `-try`
-    // variant tolerates paths that do not exist on this host.
-    const secretMasks = sensitive.flatMap((entry) =>
-      entry.kind === "dir" ? ["--tmpfs", entry.path] : ["--ro-bind-try", "/dev/null", entry.path],
-    )
+    // Mask the credential stores that exist, after the read-only host bind.
+    // Dirs get an empty tmpfs; files get /dev/null bound over them.
+    const secretMasks = linuxSecretMasks(sensitive, input.inspectPath)
     // Re-bind the worker's own state dirs read-write over the read-only root so
     // the CLI can persist its runtime state. `-try` tolerates a dir that does
     // not exist yet on this host. Placed after the secret masks so a state path
     // is never left masked (they do not overlap the credential stores).
     const stateBinds = statePaths.flatMap((path) => ["--bind-try", path, path])
+    const gitCommonDir = tmpGitCommonDir(input.cwd)
     return {
       provider: "bwrap",
       command: [
@@ -199,11 +290,19 @@ export function buildWorkerSandboxPlan(input: {
         "--ro-bind",
         "/",
         "/",
+        // bwrap mounts binds nodev, so the host /dev seen through the root bind
+        // cannot even open /dev/null (git, shells and child-process stdio all
+        // need it). `--dev` gives a minimal private /dev instead.
+        "--dev",
+        "/dev",
+        // The private /tmp goes on before the checkout bind. Mounted after it,
+        // the empty tmpfs would cover a checkout that lives under /tmp.
+        "--tmpfs",
+        "/tmp",
+        ...(gitCommonDir ? ["--ro-bind", gitCommonDir, gitCommonDir] : []),
         "--bind",
         input.cwd,
         input.cwd,
-        "--tmpfs",
-        "/tmp",
         ...secretMasks,
         ...stateBinds,
         "--chdir",
@@ -216,7 +315,10 @@ export function buildWorkerSandboxPlan(input: {
     }
   }
 
-  throw new Error(`DAX governed worker isolation is not available on ${platform}.`)
+  throw new WorkerSandboxUnavailableError(
+    "unsupported_platform",
+    `DAX governed worker isolation is not available on ${platform}.`,
+  )
 }
 
 function probeSandbox(plan: WorkerSandboxPlan): { exitCode: number; stderr?: string } {
@@ -234,14 +336,20 @@ function probeSandbox(plan: WorkerSandboxPlan): { exitCode: number; stderr?: str
  * Windows isolation (an AppContainer/WSL dispatch provider) is a future addition
  * behind this same capability contract.
  */
-export function isolationRemedy(platform: Platform): string {
+export function isolationRemedy(platform: Platform, cause: WorkerSandboxUnavailableCause = "provider_missing"): string {
   if (platform === "win32") {
     return "Run DAX inside WSL2 (`wsl --install`), where governed workers are isolated with bubblewrap automatically. Native Windows isolation is not yet supported."
   }
   if (platform === "linux") {
-    return "Install bubblewrap (`bwrap`) and rerun `dax doctor`."
+    if (cause === "probe_failed") {
+      return "bubblewrap is installed but could not start a sandbox, so reinstalling it will not help. This usually means unprivileged user namespaces are blocked on this host: check `sysctl kernel.unprivileged_userns_clone` and, on Ubuntu 23.10 or later, `sysctl kernel.apparmor_restrict_unprivileged_userns`. Inside a container, the container must allow namespaces. Rerun `dax doctor` after the change."
+    }
+    return "Install bubblewrap (`bwrap`), for example `sudo apt install bubblewrap`, and rerun `dax doctor`."
   }
   if (platform === "darwin") {
+    if (cause === "probe_failed") {
+      return "sandbox-exec is present but refused the DAX sandbox profile. Check that DAX is not itself running inside another sandbox, then rerun `dax doctor`."
+    }
     return "Ensure `sandbox-exec` is available (it ships with macOS) and rerun `dax doctor`."
   }
   return "Use a macOS or Linux host, or run inside WSL2 on Windows."
@@ -250,29 +358,41 @@ export function isolationRemedy(platform: Platform): string {
 export function checkWorkerSandbox(
   input: { platform?: Platform; which?: Which; probe?: Probe } = {},
 ): WorkerSandboxCheck {
+  const platform = input.platform ?? process.platform
+  let plan: WorkerSandboxPlan
   try {
-    const plan = buildWorkerSandboxPlan({
+    plan = buildWorkerSandboxPlan({
       command: process.platform === "win32" ? ["cmd", "/c", "exit", "0"] : ["/usr/bin/true"],
       cwd: process.cwd(),
       network: "none",
       platform: input.platform,
       which: input.which,
     })
-    const result = (input.probe ?? probeSandbox)(plan)
-    if (result.exitCode !== 0) {
-      const diagnostic = result.stderr?.trim()
-      throw new Error(
-        `DAX found ${plan.provider}, but its isolation probe failed${diagnostic ? `: ${diagnostic}` : "."}`,
-      )
-    }
-    return { available: true, provider: plan.provider, summary: plan.summary }
   } catch (error) {
+    const cause = error instanceof WorkerSandboxUnavailableError ? error.unavailableCause : "unsupported_platform"
     return {
       available: false,
+      cause,
       reason: error instanceof Error ? error.message : String(error),
-      remedy: isolationRemedy(input.platform ?? process.platform),
+      remedy: isolationRemedy(platform, cause),
     }
   }
+  let result: { exitCode: number; stderr?: string }
+  try {
+    result = (input.probe ?? probeSandbox)(plan)
+  } catch (error) {
+    result = { exitCode: -1, stderr: error instanceof Error ? error.message : String(error) }
+  }
+  if (result.exitCode !== 0) {
+    const diagnostic = result.stderr?.trim()
+    return {
+      available: false,
+      cause: "probe_failed",
+      reason: `DAX found ${plan.provider}, but its isolation probe failed${diagnostic ? `: ${diagnostic}` : "."}`,
+      remedy: isolationRemedy(platform, "probe_failed"),
+    }
+  }
+  return { available: true, provider: plan.provider, summary: plan.summary }
 }
 
 /**

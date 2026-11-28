@@ -10,7 +10,11 @@ import { providerFailureNextStep, providerLaneLabel } from "@/provider/diagnosti
 import { Project } from "@/project/project"
 import { Vcs } from "@/project/vcs"
 import { detectPythonEnvironment } from "@/cli/cmd/tui/util/environment"
-import { checkWorkerSandbox, type WorkerSandboxCheck } from "@/worker/worker-sandbox"
+import {
+  checkWorkerSandbox,
+  type WorkerSandboxCheck,
+  type WorkerSandboxUnavailableCause,
+} from "@/worker/worker-sandbox"
 
 export type DoctorReadiness = "ready" | "degraded" | "blocked"
 
@@ -414,6 +418,12 @@ export async function projectSection(cwd: string = process.cwd()): Promise<Docto
   }
 }
 
+const WORKER_UNAVAILABLE_SUMMARY: Record<WorkerSandboxUnavailableCause, string> = {
+  unsupported_platform: "this platform has no supported isolation provider",
+  provider_missing: "the isolation tool is not installed",
+  probe_failed: "the isolation tool is installed but failed its probe",
+}
+
 export function workerSectionFromCheck(check: WorkerSandboxCheck): DoctorSection {
   if (check.available) {
     return {
@@ -431,7 +441,7 @@ export function workerSectionFromCheck(check: WorkerSandboxCheck): DoctorSection
     title: "Governed workers",
     state: "waiting",
     readiness: "degraded",
-    summary: "External-worker isolation is unavailable",
+    summary: `External-worker isolation is unavailable: ${WORKER_UNAVAILABLE_SUMMARY[check.cause]}`,
     detail: [check.reason, "DAX's built-in execution and non-worker workflows remain available."],
     next: [check.remedy],
   }

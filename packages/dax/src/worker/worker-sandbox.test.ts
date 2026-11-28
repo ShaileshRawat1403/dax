@@ -1,13 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { realpathSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import {
   buildWorkerSandboxPlan,
   checkWorkerSandbox,
   isolationRemedy,
+  linuxSecretMasks,
   readBoundedOutput,
   runSupervisedProcess,
   sandboxedCheckStatus,
   sensitiveReadPaths,
+  tmpGitCommonDir,
 } from "./worker-sandbox"
 
 const alive = (pid: number): boolean => {
@@ -102,6 +105,7 @@ describe("worker sandbox", () => {
     const result = checkWorkerSandbox({ platform: "win32", which: found, probe: () => ({ exitCode: 0 }) })
     expect(result.available).toBeFalse()
     if (!result.available) {
+      expect(result.cause).toBe("unsupported_platform")
       expect(result.reason).toContain("not available")
       expect(result.remedy).toContain("WSL2")
     }
@@ -111,8 +115,9 @@ describe("worker sandbox", () => {
     const result = checkWorkerSandbox({ platform: "linux", which: () => null, probe: () => ({ exitCode: 0 }) })
     expect(result.available).toBeFalse()
     if (!result.available) {
+      expect(result.cause).toBe("provider_missing")
       expect(result.reason).toContain("bubblewrap")
-      expect(result.remedy).toContain("bwrap")
+      expect(result.remedy).toContain("Install bubblewrap")
     }
   })
 
@@ -123,7 +128,40 @@ describe("worker sandbox", () => {
       probe: () => ({ exitCode: 71, stderr: "sandbox_apply: Operation not permitted" }),
     })
     expect(result.available).toBeFalse()
-    if (!result.available) expect(result.reason).toContain("isolation probe failed")
+    if (!result.available) {
+      expect(result.cause).toBe("probe_failed")
+      expect(result.reason).toContain("isolation probe failed")
+      expect(result.remedy).not.toContain("Ensure `sandbox-exec` is available")
+    }
+  })
+
+  test("does not tell a Linux host with bwrap installed to install it again", () => {
+    const missing = checkWorkerSandbox({ platform: "linux", which: () => null })
+    const failing = checkWorkerSandbox({
+      platform: "linux",
+      which: found,
+      probe: () => ({ exitCode: 1, stderr: "bwrap: setting up uid map: Permission denied" }),
+    })
+    expect(missing.available || failing.available).toBeFalse()
+    if (!missing.available && !failing.available) {
+      expect(failing.cause).toBe("probe_failed")
+      expect(failing.reason).toContain("setting up uid map")
+      expect(failing.remedy).not.toContain("Install bubblewrap")
+      expect(failing.remedy).toContain("user namespaces")
+      expect(failing.remedy).not.toBe(missing.remedy)
+    }
+  })
+
+  test("treats a probe that cannot be spawned as a failed probe", () => {
+    const result = checkWorkerSandbox({
+      platform: "linux",
+      which: found,
+      probe: () => {
+        throw new Error("EACCES")
+      },
+    })
+    expect(result.available).toBeFalse()
+    if (!result.available) expect(result.cause).toBe("probe_failed")
   })
 
   test("isolationRemedy gives a platform-specific, actionable next step", () => {
@@ -172,6 +210,7 @@ describe("worker sandbox", () => {
   })
 
   test("masks credential stores from Linux reads with tmpfs and /dev/null binds", () => {
+    const present = new Set(["/home/tester/.ssh", "/home/tester/.git-credentials"])
     const plan = buildWorkerSandboxPlan({
       command: ["codex", "exec", "task"],
       cwd: "/repo/checkout",
@@ -179,19 +218,108 @@ describe("worker sandbox", () => {
       platform: "linux",
       which: found,
       home: "/home/tester",
+      inspectPath: (path) =>
+        present.has(path) ? { kind: path.endsWith(".ssh") ? "dir" : "file", realPath: path } : null,
     })
     // Directory secret: shadowed by an empty tmpfs.
     const sshIndex = plan.command.indexOf("/home/tester/.ssh")
     expect(sshIndex).toBeGreaterThan(-1)
     expect(plan.command[sshIndex - 1]).toBe("--tmpfs")
-    // File secret: shadowed by /dev/null via the tolerant -try bind.
-    expect(plan.command).toContain("--ro-bind-try")
-    expect(plan.command).toContain("/home/tester/.git-credentials")
+    // File secret: shadowed by /dev/null.
+    const credIndex = plan.command.indexOf("/home/tester/.git-credentials")
+    expect(plan.command.slice(credIndex - 2, credIndex)).toEqual(["--ro-bind", "/dev/null"])
     // Worker config dirs remain readable through the host bind.
     expect(plan.command).not.toContain("/home/tester/.codex")
     // The checkout bind survives ahead of the chdir.
     expect(plan.command).toContain("--bind")
     expect(plan.command).toContain("/repo/checkout")
+  })
+
+  // Linux startup on a clean home: bwrap must create a mount point for every
+  // mask and cannot do so inside the read-only root, so a mask for a path that
+  // does not exist fails the whole sandbox. Real-bwrap coverage lives in
+  // worker-sandbox.linux.test.ts.
+
+  test("skips Linux masks for credential stores that do not exist", () => {
+    const plan = buildWorkerSandboxPlan({
+      command: ["true"],
+      cwd: "/repo/checkout",
+      network: "none",
+      platform: "linux",
+      which: found,
+      home: "/home/tester",
+      inspectPath: () => null,
+    })
+    expect(plan.command.some((arg) => arg.startsWith("/home/tester"))).toBeFalse()
+  })
+
+  test("masks a symlinked credential store at its real location, using the type found on disk", () => {
+    const masks = linuxSecretMasks(
+      [
+        { path: "/home/tester/.aws", kind: "dir" },
+        { path: "/home/tester/.cargo/credentials", kind: "file" },
+        { path: "/home/tester/.config/gcloud", kind: "dir" },
+      ],
+      (path) => {
+        if (path === "/home/tester/.aws") return { kind: "dir", realPath: "/data/dotfiles/aws" }
+        // The deny-list expects a file, but the host has a directory here.
+        if (path === "/home/tester/.cargo/credentials") return { kind: "dir", realPath: path }
+        // A second symlink to an already-masked location is not masked twice.
+        if (path === "/home/tester/.config/gcloud") return { kind: "dir", realPath: "/data/dotfiles/aws" }
+        return null
+      },
+    )
+    expect(masks).toEqual(["--tmpfs", "/data/dotfiles/aws", "--tmpfs", "/home/tester/.cargo/credentials"])
+  })
+
+  test("gives Linux workers a private /dev and mounts the private /tmp before the checkout", () => {
+    const plan = buildWorkerSandboxPlan({
+      command: ["true"],
+      cwd: "/tmp/repo/.dax/worker-checkouts/run",
+      network: "none",
+      platform: "linux",
+      which: found,
+      inspectPath: () => null,
+    })
+    const devIndex = plan.command.indexOf("--dev")
+    expect(plan.command[devIndex + 1]).toBe("/dev")
+    const tmpIndex = plan.command.indexOf("/tmp")
+    const bindIndex = plan.command.indexOf("--bind")
+    expect(plan.command[tmpIndex - 1]).toBe("--tmpfs")
+    // Mounted after the checkout, the empty tmpfs would cover a checkout under /tmp.
+    expect(tmpIndex).toBeLessThan(bindIndex)
+  })
+
+  test("binds a worktree's shared git dir read-only when it lives under /tmp", () => {
+    const repo = mkdtempSync(join("/tmp", "dax-gitdir-"))
+    try {
+      const gitDir = join(repo, ".git")
+      const checkout = join(repo, ".dax", "worker-checkouts", "run")
+      mkdirSync(join(gitDir, "worktrees", "run"), { recursive: true })
+      mkdirSync(checkout, { recursive: true })
+      writeFileSync(join(gitDir, "worktrees", "run", "commondir"), "../..\n")
+      writeFileSync(join(checkout, ".git"), `gitdir: ${join(gitDir, "worktrees", "run")}\n`)
+      const realGitDir = realpathSync(gitDir)
+      expect(tmpGitCommonDir(checkout)).toBe(realGitDir)
+
+      const plan = buildWorkerSandboxPlan({
+        command: ["true"],
+        cwd: checkout,
+        network: "none",
+        platform: "linux",
+        which: found,
+        inspectPath: () => null,
+      })
+      const idx = plan.command.indexOf(realGitDir)
+      expect(plan.command.slice(idx - 1, idx + 2)).toEqual(["--ro-bind", realGitDir, realGitDir])
+      expect(idx).toBeGreaterThan(plan.command.indexOf("/tmp"))
+    } finally {
+      rmSync(repo, { recursive: true, force: true })
+    }
+  })
+
+  test("adds no git dir bind for checkouts outside /tmp", () => {
+    expect(tmpGitCommonDir("/repo/checkout")).toBeNull()
   })
 
   // C1 sequel: the worker's own state dir (e.g. ~/.codex) must be writable at

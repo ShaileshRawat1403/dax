@@ -97,14 +97,28 @@ describe("doctor readiness", () => {
   test("reports unavailable optional worker isolation without blocking DAX", () => {
     const result = workerSectionFromCheck({
       available: false,
+      cause: "provider_missing",
       reason: "bubblewrap is unavailable",
       remedy: "Install bubblewrap (`bwrap`) and rerun `dax doctor`.",
     })
     expect(result.readiness).toBe("degraded")
     expect(result.state).toBe("waiting")
     expect(result.summary).toContain("isolation is unavailable")
+    expect(result.summary).toContain("not installed")
     // The remedy comes from the isolation authority, not a hardcoded doctor switch.
     expect(result.next[0]).toContain("bubblewrap")
+  })
+
+  test("says an installed isolation tool failed its probe instead of asking for an install", () => {
+    const result = workerSectionFromCheck({
+      available: false,
+      cause: "probe_failed",
+      reason: "DAX found bwrap, but its isolation probe failed: bwrap: setting up uid map: Permission denied",
+      remedy: "bubblewrap is installed but could not start a sandbox.",
+    })
+    expect(result.summary).toContain("installed but failed its probe")
+    expect(result.summary).not.toContain("not installed")
+    expect(result.detail[0]).toContain("setting up uid map")
   })
 
   test("reports governed workers ready only after a successful probe", () => {
