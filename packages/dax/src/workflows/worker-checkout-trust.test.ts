@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -146,4 +147,31 @@ describe("worker checkout cleanup", () => {
     expect(registered()).toBeTrue()
     git(repo, "worktree", "unlock", checkout.path)
   })
+
+  for (const locked of [true, false]) {
+    test(`keeps a .git directory and its contents when cleanup is refused${locked ? " (locked checkout)" : ""}`, async () => {
+      const { repo, registered } = repoWithUnavailableWorktree()
+      const runId = locked ? "run-dotgit-dir-locked" : "run-dotgit-dir"
+      const checkout = await WorkerRunEffects.current.createCheckout(repo, runId)
+      const gitDir = checkoutGit(checkout.path)!.gitDir
+      if (locked) git(repo, "worktree", "lock", checkout.path)
+      // The worker turns .git into a directory holding something of its own.
+      rmSync(join(checkout.path, ".git"))
+      mkdirSync(join(checkout.path, ".git"))
+      writeFileSync(join(checkout.path, ".git", "sentinel"), "SENTINEL-CONTENTS\n")
+
+      let reason: unknown
+      await checkout.cleanup().catch((error) => {
+        reason = error
+      })
+
+      expect(reason).toBeInstanceOf(CheckoutCleanupError)
+      expect(String(reason)).toContain("directory")
+      expect(readFileSync(join(checkout.path, ".git", "sentinel"), "utf8")).toBe("SENTINEL-CONTENTS\n")
+      expect(existsSync(gitDir)).toBeTrue()
+      expect(git(repo, "worktree", "list", "--porcelain")).toContain(runId)
+      expect(registered()).toBeTrue()
+      if (locked) git(repo, "worktree", "unlock", checkout.path)
+    })
+  }
 })

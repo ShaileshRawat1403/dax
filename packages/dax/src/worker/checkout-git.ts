@@ -1,6 +1,6 @@
 import path from "node:path"
 import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
-import { rm } from "node:fs/promises"
+import { unlink } from "node:fs/promises"
 
 /**
  * The git identity of each checkout DAX created, for git commands DAX runs on
@@ -141,27 +141,48 @@ export class CheckoutCleanupError extends Error {
   }
 }
 
+type LinkState =
+  /** The link is a file or symlink DAX can replace with one unlink. */
+  | { repairable: true; cause: string }
+  /** Unknown cause, or a state DAX will not touch; git's refusal stands. */
+  | { repairable: false; detail?: string }
+
 /**
  * Why git refused to remove a recorded checkout, when DAX knows the cause:
  * the checkout's `.git` link is no longer what git wrote, while the worktree
- * registration still points at this checkout. Anything else is unknown.
+ * registration still points at this checkout. Only a changed file, a symlink
+ * or a missing entry is repairable. A directory is never touched: removing it
+ * would take its contents too.
  */
-function brokenLink(record: CheckoutGit): string | undefined {
+function linkState(record: CheckoutGit): LinkState {
   try {
     const backPointer = readFileSync(path.join(record.gitDir, "gitdir"), "utf8").trim()
-    if (canonical(path.dirname(path.resolve(record.gitDir, backPointer))) !== record.workTree) return undefined
+    if (canonical(path.dirname(path.resolve(record.gitDir, backPointer))) !== record.workTree) {
+      return { repairable: false }
+    }
   } catch {
-    return undefined
+    return { repairable: false }
   }
   const link = path.join(record.workTree, ".git")
   try {
     const stat = lstatSync(link)
-    if (!stat.isFile()) return "the checkout's .git was replaced"
-    if (readFileSync(link, "utf8") !== record.dotGit) return "the checkout's .git was rewritten"
-    return undefined
+    if (stat.isDirectory()) {
+      return {
+        repairable: false,
+        detail: "the checkout's .git is now a directory, which DAX does not delete; it was left in place",
+      }
+    }
+    if (stat.isSymbolicLink()) return { repairable: true, cause: "the checkout's .git was replaced by a symlink" }
+    if (!stat.isFile()) return { repairable: false }
+    if (readFileSync(link, "utf8") !== record.dotGit) {
+      return { repairable: true, cause: "the checkout's .git was rewritten" }
+    }
+    return { repairable: false }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "the checkout's .git was deleted"
-    return undefined
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { repairable: true, cause: "the checkout's .git was deleted" }
+    }
+    return { repairable: false }
   }
 }
 
@@ -172,36 +193,44 @@ function brokenLink(record: CheckoutGit): string | undefined {
  * git does the removal. When it refuses because the worker broke the
  * checkout's `.git` link (a known cause, checked against the record), DAX puts
  * back the link git originally wrote and asks git again, so git still removes
- * exactly this worktree. DAX never runs `git worktree prune`, which would also
- * drop other worktrees that are only temporarily unavailable. For any other
- * refusal, or a second refusal, git's answer stands: nothing is deleted and
- * the error is thrown for the caller to report.
+ * exactly this worktree. The repair is one unlink of a file or symlink (which
+ * does not follow the symlink) and an exclusive create; it never removes a
+ * directory. DAX never runs `git worktree prune`, which would also drop other
+ * worktrees that are only temporarily unavailable. For any other refusal, or a
+ * second refusal, git's answer stands: nothing is deleted and the error is
+ * thrown for the caller to report.
  */
 export async function removeCheckout(input: { repoPath: string; checkoutPath: string }): Promise<void> {
   const remove = () => runGit(["worktree", "remove", "--force", input.checkoutPath], input.repoPath)
   const first = await remove()
   if (first.exitCode === 0) return
 
+  const refusal = first.stderr || "git refused"
   const record = checkoutGit(input.checkoutPath)
-  const cause = record ? brokenLink(record) : undefined
-  if (!record || !cause) throw new CheckoutCleanupError(input.checkoutPath, first.stderr || "git refused")
+  if (!record) throw new CheckoutCleanupError(input.checkoutPath, refusal)
+  const state = linkState(record)
+  if (!state.repairable) {
+    throw new CheckoutCleanupError(input.checkoutPath, state.detail ? `${refusal}; ${state.detail}` : refusal)
+  }
 
-  // fs.rm removes a replacement symlink or folder itself, without following it.
   const link = path.join(record.workTree, ".git")
   try {
-    await rm(link, { recursive: true, force: true })
-    writeFileSync(link, record.dotGit)
+    await unlink(link).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+    })
+    // "wx": create only; never overwrite anything that appeared meanwhile.
+    writeFileSync(link, record.dotGit, { flag: "wx" })
   } catch (error) {
     throw new CheckoutCleanupError(
       input.checkoutPath,
-      `${cause}, and restoring it failed: ${error instanceof Error ? error.message : String(error)}`,
+      `${state.cause}, and restoring it failed: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
   const second = await remove()
   if (second.exitCode !== 0) {
     throw new CheckoutCleanupError(
       input.checkoutPath,
-      `${cause}; after restoring it git still refused: ${second.stderr}`,
+      `${state.cause}; after restoring it git still refused: ${second.stderr}`,
     )
   }
 }
