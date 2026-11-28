@@ -5,7 +5,7 @@ import { appendEventOnly } from "@/state/events/event-transitions"
 import type { WorkflowContext, WorkflowExecutionResult, WorkflowStepResult } from "./types"
 import { Identifier } from "@/id/id"
 import { createMutationReceipt } from "@/sdlc/mutation-receipt"
-import { mkdir, rm } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import path from "node:path"
 import {
   ExternalWorkerId,
@@ -28,7 +28,13 @@ import {
   unregisterTrustedCheckout,
 } from "@/worker/worker-sandbox"
 import { startEgressProxy } from "@/worker/egress-proxy"
-import { forgetCheckoutGit, hostGitEnv, recordCheckoutGit, spawnCheckoutGit } from "@/worker/checkout-git"
+import {
+  forgetCheckoutGit,
+  hostGitEnv,
+  recordCheckoutGit,
+  removeCheckout,
+  spawnCheckoutGit,
+} from "@/worker/checkout-git"
 import { z } from "zod"
 import { discoverAntigravityModels, requireAntigravityModel } from "@/worker/antigravity-models"
 import { requireFixedWorkflowCapability, recordFixedWorkflowResolution } from "./capability-identity"
@@ -129,24 +135,6 @@ const defaultEffects: WorkerRunEffectsShape = {
     if ((await add.exited) !== 0) {
       throw new Error(`git worktree add failed: ${await new Response(add.stderr).text()}`)
     }
-    const removeWorktree = async () => {
-      const remove = Bun.spawn(["git", "-C", repoPath, "worktree", "remove", "--force", checkoutPath], {
-        env: hostGitEnv(),
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      if ((await remove.exited) === 0) return
-      // git refuses when the worker has rewritten the checkout's .git file.
-      // DAX created this directory, so delete it directly (fs.rm does not
-      // follow symlinks) and let git drop the stale worktree entry.
-      await rm(checkoutPath, { recursive: true, force: true })
-      const prune = Bun.spawn(["git", "-C", repoPath, "worktree", "prune"], {
-        env: hostGitEnv(),
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      await prune.exited
-    }
     // Both records are made here, before the caller launches any worker: the
     // common git dir for sandbox mounts, and the worktree's own git dir and
     // work tree for every host-side git call in computeDiff.
@@ -156,15 +144,28 @@ const defaultEffects: WorkerRunEffectsShape = {
     } catch (error) {
       unregisterTrustedCheckout(checkoutPath)
       forgetCheckoutGit(checkoutPath)
-      await removeWorktree()
-      throw error
+      // No worker has run, so git's plain removal applies; if even that fails,
+      // report both problems rather than hiding either.
+      const cleanupError = await removeCheckout({ repoPath, checkoutPath }).then(
+        () => undefined,
+        (cleanup: unknown) => cleanup,
+      )
+      if (!cleanupError) throw error
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+        { cause: error },
+      )
     }
     return {
       path: checkoutPath,
       async cleanup() {
-        unregisterTrustedCheckout(checkoutPath)
-        forgetCheckoutGit(checkoutPath)
-        await removeWorktree()
+        // Remove first: the fallback needs the record of what git wrote.
+        try {
+          await removeCheckout({ repoPath, checkoutPath })
+        } finally {
+          unregisterTrustedCheckout(checkoutPath)
+          forgetCheckoutGit(checkoutPath)
+        }
       },
     }
   },
@@ -556,7 +557,14 @@ export class WorkerRunWorkflow {
       await this.failRun("execution_error", message)
       return { stepId, success: false, outputs: [], error: message }
     } finally {
-      await checkout?.cleanup().catch(() => {})
+      // A failed cleanup leaves the checkout in the repository; say so rather
+      // than swallowing it. The run's own outcome is already settled.
+      await checkout?.cleanup().catch((error: unknown) => {
+        log.error("worker checkout cleanup failed", {
+          runId: this.runId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
     }
   }
 

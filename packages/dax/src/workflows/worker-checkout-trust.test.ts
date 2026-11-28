@@ -1,12 +1,22 @@
 // Load the registry first: entering through worker-run alone hits an existing
 // circular import (registry -> worker-run) before WorkerRunWorkflow is defined.
 import "./registry"
-import { describe, expect, test } from "bun:test"
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { afterAll, describe, expect, test } from "bun:test"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WorkerRunEffects } from "./worker-run"
 import { trustedCheckoutGitDir } from "@/worker/worker-sandbox"
+import { CheckoutCleanupError, checkoutGit } from "@/worker/checkout-git"
 
 describe("worker checkout git-dir trust", () => {
   test("records the repository's git dir before the worker runs and forgets it on cleanup", async () => {
@@ -29,5 +39,111 @@ describe("worker checkout git-dir trust", () => {
     } finally {
       rmSync(repo, { recursive: true, force: true })
     }
+  })
+})
+
+describe("worker checkout cleanup", () => {
+  const roots: string[] = []
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true })
+  })
+
+  function git(cwd: string, ...args: string[]) {
+    const result = Bun.spawnSync(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args])
+    if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`)
+    return result.stdout.toString()
+  }
+
+  /**
+   * A repository with a second, user-owned worktree whose folder is temporarily
+   * unavailable (as on an unmounted drive), so git considers it prunable.
+   */
+  function repoWithUnavailableWorktree() {
+    const root = mkdtempSync(join(tmpdir(), "dax-cleanup-"))
+    roots.push(root)
+    const repo = join(root, "repo")
+    mkdirSync(repo)
+    git(repo, "init", "-q")
+    writeFileSync(join(repo, "README.md"), "hello\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "init")
+    const other = join(root, "other-worktree")
+    git(repo, "worktree", "add", "-q", "--detach", other, "HEAD")
+    const offline = join(root, "other-worktree.offline")
+    renameSync(other, offline)
+    return {
+      repo,
+      other,
+      registered: () =>
+        git(repo, "worktree", "list", "--porcelain").includes(`worktree ${realpathSync(root)}/other-worktree`),
+      bringBack: () => renameSync(offline, other),
+    }
+  }
+
+  const tamperings: Record<string, (checkout: string, repo: string) => void> = {
+    "rewritten to another repository": (checkout, repo) =>
+      writeFileSync(join(checkout, ".git"), `gitdir: ${join(repo, "..", "elsewhere", ".git")}\n`),
+    deleted: (checkout) => rmSync(join(checkout, ".git")),
+    "replaced by a symlink": (checkout, repo) => {
+      rmSync(join(checkout, ".git"))
+      symlinkSync(join(repo, ".git"), join(checkout, ".git"))
+    },
+  }
+
+  for (const [name, tamper] of Object.entries(tamperings)) {
+    test(`removes a DAX checkout whose .git was ${name}, and keeps an unavailable worktree registered`, async () => {
+      const { repo, other, registered, bringBack } = repoWithUnavailableWorktree()
+      expect(registered()).toBeTrue()
+      const checkout = await WorkerRunEffects.current.createCheckout(repo, "run-cleanup")
+      const gitDir = checkoutGit(checkout.path)!.gitDir
+      tamper(checkout.path, repo)
+
+      await checkout.cleanup()
+
+      expect(existsSync(checkout.path)).toBeFalse()
+      expect(existsSync(gitDir)).toBeFalse()
+      expect(git(repo, "worktree", "list", "--porcelain")).not.toContain("run-cleanup")
+      // The user's other worktree keeps its registration and works once it is back.
+      expect(registered()).toBeTrue()
+      bringBack()
+      expect(git(other, "status", "--short")).toBe("")
+    })
+  }
+
+  test("keeps git's refusal when the cause is unknown, and reports it", async () => {
+    const { repo, registered } = repoWithUnavailableWorktree()
+    const checkout = await WorkerRunEffects.current.createCheckout(repo, "run-locked")
+    // .git is untouched; git refuses for a reason DAX did not cause (a lock).
+    git(repo, "worktree", "lock", checkout.path)
+
+    let reason: unknown
+    await checkout.cleanup().catch((error) => {
+      reason = error
+    })
+
+    expect(reason).toBeInstanceOf(CheckoutCleanupError)
+    expect(String(reason)).toContain("locked")
+    expect(existsSync(join(checkout.path, "README.md"))).toBeTrue()
+    expect(git(repo, "worktree", "list", "--porcelain")).toContain("run-locked")
+    expect(registered()).toBeTrue()
+    git(repo, "worktree", "unlock", checkout.path)
+  })
+
+  test("reports a second refusal after restoring the link instead of deleting anything", async () => {
+    const { repo, registered } = repoWithUnavailableWorktree()
+    const checkout = await WorkerRunEffects.current.createCheckout(repo, "run-locked-tampered")
+    git(repo, "worktree", "lock", checkout.path)
+    writeFileSync(join(checkout.path, ".git"), "gitdir: /nowhere\n")
+
+    let reason: unknown
+    await checkout.cleanup().catch((error) => {
+      reason = error
+    })
+
+    expect(String(reason)).toContain("still refused")
+    expect(existsSync(join(checkout.path, "README.md"))).toBeTrue()
+    expect(git(repo, "worktree", "list", "--porcelain")).toContain("run-locked-tampered")
+    expect(registered()).toBeTrue()
+    git(repo, "worktree", "unlock", checkout.path)
   })
 })

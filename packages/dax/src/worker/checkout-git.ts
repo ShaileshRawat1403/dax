@@ -1,5 +1,6 @@
 import path from "node:path"
-import { readFileSync, realpathSync } from "node:fs"
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { rm } from "node:fs/promises"
 
 /**
  * The git identity of each checkout DAX created, for git commands DAX runs on
@@ -23,6 +24,8 @@ export type CheckoutGit = {
   workTree: string
   /** The worktree-specific git dir, canonical. */
   gitDir: string
+  /** The checkout's `.git` file exactly as git wrote it, before any worker ran. */
+  dotGit: string
 }
 
 const records = new Map<string, CheckoutGit>()
@@ -59,15 +62,20 @@ export function hostGitEnv(env: Record<string, string | undefined> = process.env
   )
 }
 
-async function readGit(args: string[], cwd: string): Promise<string> {
+async function runGit(args: string[], cwd: string) {
   const proc = Bun.spawn(["git", ...args], { cwd, env: hostGitEnv(), stdout: "pipe", stderr: "pipe" })
   const [exitCode, stdout, stderr] = await Promise.all([
     proc.exited,
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
   ])
-  if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr.trim()}`)
-  return stdout.trim()
+  return { exitCode, stdout: stdout.trim(), stderr: stderr.trim() }
+}
+
+async function readGit(args: string[], cwd: string): Promise<string> {
+  const result = await runGit(args, cwd)
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`)
+  return result.stdout
 }
 
 /**
@@ -91,7 +99,7 @@ export async function recordCheckoutGit(input: { checkoutPath: string; gitCommon
     throw new Error(`git dir ${gitDir} does not belong to checkout ${workTree}`)
   }
 
-  const record = { workTree, gitDir }
+  const record = { workTree, gitDir, dotGit: readFileSync(path.join(workTree, ".git"), "utf8") }
   records.set(workTree, record)
   return record
 }
@@ -121,4 +129,79 @@ export function spawnCheckoutGit(checkoutPath: string, args: string[]) {
     stdout: "pipe",
     stderr: "pipe",
   })
+}
+
+/** A checkout DAX could not remove. The checkout and its registration are left in place. */
+export class CheckoutCleanupError extends Error {
+  constructor(
+    readonly checkoutPath: string,
+    detail: string,
+  ) {
+    super(`DAX could not remove worker checkout ${checkoutPath}: ${detail}`)
+  }
+}
+
+/**
+ * Why git refused to remove a recorded checkout, when DAX knows the cause:
+ * the checkout's `.git` link is no longer what git wrote, while the worktree
+ * registration still points at this checkout. Anything else is unknown.
+ */
+function brokenLink(record: CheckoutGit): string | undefined {
+  try {
+    const backPointer = readFileSync(path.join(record.gitDir, "gitdir"), "utf8").trim()
+    if (canonical(path.dirname(path.resolve(record.gitDir, backPointer))) !== record.workTree) return undefined
+  } catch {
+    return undefined
+  }
+  const link = path.join(record.workTree, ".git")
+  try {
+    const stat = lstatSync(link)
+    if (!stat.isFile()) return "the checkout's .git was replaced"
+    if (readFileSync(link, "utf8") !== record.dotGit) return "the checkout's .git was rewritten"
+    return undefined
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "the checkout's .git was deleted"
+    return undefined
+  }
+}
+
+/**
+ * Remove a checkout DAX created, affecting nothing but that checkout and its
+ * own worktree registration.
+ *
+ * git does the removal. When it refuses because the worker broke the
+ * checkout's `.git` link (a known cause, checked against the record), DAX puts
+ * back the link git originally wrote and asks git again, so git still removes
+ * exactly this worktree. DAX never runs `git worktree prune`, which would also
+ * drop other worktrees that are only temporarily unavailable. For any other
+ * refusal, or a second refusal, git's answer stands: nothing is deleted and
+ * the error is thrown for the caller to report.
+ */
+export async function removeCheckout(input: { repoPath: string; checkoutPath: string }): Promise<void> {
+  const remove = () => runGit(["worktree", "remove", "--force", input.checkoutPath], input.repoPath)
+  const first = await remove()
+  if (first.exitCode === 0) return
+
+  const record = checkoutGit(input.checkoutPath)
+  const cause = record ? brokenLink(record) : undefined
+  if (!record || !cause) throw new CheckoutCleanupError(input.checkoutPath, first.stderr || "git refused")
+
+  // fs.rm removes a replacement symlink or folder itself, without following it.
+  const link = path.join(record.workTree, ".git")
+  try {
+    await rm(link, { recursive: true, force: true })
+    writeFileSync(link, record.dotGit)
+  } catch (error) {
+    throw new CheckoutCleanupError(
+      input.checkoutPath,
+      `${cause}, and restoring it failed: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  const second = await remove()
+  if (second.exitCode !== 0) {
+    throw new CheckoutCleanupError(
+      input.checkoutPath,
+      `${cause}; after restoring it git still refused: ${second.stderr}`,
+    )
+  }
 }

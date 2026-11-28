@@ -315,7 +315,13 @@ describe("worker_run host-side git uses the recorded checkout git dir and work t
     // Nothing was staged anywhere: not in the worktree's own index, the user's, or the victim's.
     expect(worktreeIndex).toHaveLength(2)
     expect(worktreeIndex[1]).toBe(worktreeIndex[0])
-    expect(indexState(repo)).toEqual(repoBefore)
+    const repoAfter = indexState(repo)
+    expect(repoAfter.indexSha).toBe(repoBefore.indexSha)
+    expect(repoAfter.staged).toBe(repoBefore.staged)
+    // Without a record DAX cannot tell why git refused to remove the tampered
+    // checkout, so git's refusal stands and the checkout is left for the operator.
+    const lines = (status: string) => status.split("\n").filter(Boolean).sort()
+    expect(lines(repoAfter.status)).toEqual(lines(repoBefore.status + "?? .dax/\n"))
     expect(indexState(victim)).toEqual(victimBefore)
   })
 })

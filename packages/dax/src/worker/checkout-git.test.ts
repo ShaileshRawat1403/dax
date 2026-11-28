@@ -1,8 +1,16 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { checkoutGit, forgetCheckoutGit, hostGitEnv, recordCheckoutGit, spawnCheckoutGit } from "./checkout-git"
+import {
+  CheckoutCleanupError,
+  checkoutGit,
+  forgetCheckoutGit,
+  hostGitEnv,
+  recordCheckoutGit,
+  removeCheckout,
+  spawnCheckoutGit,
+} from "./checkout-git"
 
 const root = mkdtempSync(join(tmpdir(), "dax-checkout-git-"))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -88,5 +96,29 @@ describe("checkout git record", () => {
       GIT_COMMON_DIR: "/elsewhere/.git",
     })
     expect(env).toEqual({ PATH: "/usr/bin", HOME: "/home/tester" })
+  })
+
+  test("leaves a tampered checkout in place when DAX holds no record for it", async () => {
+    const { repo, checkout } = repoWithWorktree("cleanup-unrecorded")
+    writeFileSync(join(checkout, ".git"), "gitdir: /nowhere\n")
+    let reason: unknown
+    await removeCheckout({ repoPath: repo, checkoutPath: checkout }).catch((error) => {
+      reason = error
+    })
+    expect(reason).toBeInstanceOf(CheckoutCleanupError)
+    expect(existsSync(join(checkout, "README.md"))).toBeTrue()
+    expect(git(repo, "worktree", "list", "--porcelain")).toContain(".dax/worker-checkouts/run")
+  })
+
+  test("removes an untouched recorded checkout with git's normal removal", async () => {
+    const { repo, checkout, common } = repoWithWorktree("cleanup-normal")
+    const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common })
+    try {
+      await removeCheckout({ repoPath: repo, checkoutPath: checkout })
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
+    expect(existsSync(checkout)).toBeFalse()
+    expect(existsSync(record.gitDir)).toBeFalse()
   })
 })
