@@ -1393,6 +1393,7 @@ export namespace RunGateway {
         changes: projection.mutationEvidence.changedPaths,
         changeCount: projection.mutationEvidence.changedPathCount,
         patch: state.draft?.type === "patch" ? state.draft.content : null,
+        activity: projection.chronology.items.map(({ eventType, occurredAt }) => ({ eventType, occurredAt })),
         verification: {
           checks: projection.verificationEvidence.checks,
           checksOmittedCount: projection.verificationEvidence.checksOmittedCount,

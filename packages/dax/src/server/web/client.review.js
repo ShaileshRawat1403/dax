@@ -25,6 +25,22 @@ let selectedRunStatus
 let queueGroups = []
 let selectedQueueRun
 let modelOptions
+let chosenView
+const activeStatuses = new Set(["created", "compiled", "queued", "running"])
+const activityLabels = {
+  contract_compiled: "Task created",
+  execution_queued: "Run queued",
+  execution_started: "Run started",
+  worker_sandbox_recorded: "Worker sandbox recorded",
+  mutation_recorded: "File changes recorded",
+  verification_recorded: "Verification results recorded",
+  draft_created: "Review patch saved",
+  approval_requested: "Review requested",
+  approval_resolved: "Approval decision recorded",
+  workflow_completed: "Run completed",
+  run_failed: "Run failed",
+  workflow_failed: "Run failed",
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag)
@@ -197,12 +213,43 @@ function renderApprovals(run) {
   }
 }
 
+function renderActivity(entries) {
+  const section = byId("activity-events")
+  section.replaceChildren()
+  const events = entries.filter(({ eventType }) => Object.hasOwn(activityLabels, eventType))
+  if (!events.length) {
+    section.append(node("p", "No activity has been recorded for this run.", "callout"))
+    return
+  }
+  const timeline = node("ol", undefined, "timeline")
+  for (const { eventType, occurredAt } of events) {
+    const entry = node("li")
+    const time = node("time", date(occurredAt))
+    time.dateTime = occurredAt
+    entry.append(node("span", activityLabels[eventType]), time)
+    timeline.append(entry)
+  }
+  section.append(timeline)
+}
+
+function showView(view) {
+  for (const tab of tabs) {
+    const active = tab.dataset.view === view
+    tab.setAttribute("aria-pressed", String(active))
+    byId(tab.dataset.view).hidden = !active
+  }
+}
+
 function renderRun(run) {
   selectedRunStatus = run.status
   byId("intent").textContent = run.intent || "Worker run"
-  byId("repository").textContent = run.repository || ""
+  const repository = byId("repository")
+  repository.title = run.repository || ""
+  repository.textContent = run.repository?.split(/[\\/]/).filter(Boolean).at(-1) || "Project"
   byId("status").replaceWith(Object.assign(badge(run.status), { id: "status" }))
-  byId("run-id").textContent = run.runId
+  const copyRunId = byId("copy-run-id")
+  copyRunId.dataset.runId = run.runId
+  copyRunId.title = run.runId
   const created = byId("created")
   created.textContent = date(run.createdAt)
   created.dateTime = run.createdAt
@@ -214,12 +261,18 @@ function renderRun(run) {
   renderPatch(run)
   renderChecks(run.verification)
   renderApprovals(run)
+  renderActivity(run.activity)
+  showView(chosenView ?? "changes")
+  setReviewVisible(true)
+  byId("starter").hidden = true
   byId("notice").hidden = true
   byId("review").hidden = false
 }
 
 function showNotice(message) {
   selectedRunStatus = undefined
+  setReviewVisible(false)
+  byId("starter").hidden = true
   const notice = byId("notice")
   notice.textContent = message
   notice.hidden = false
@@ -252,7 +305,11 @@ async function load() {
       if (!selected) throw new Error("Could not load the review workspace. Refresh to try again.")
     }
     if (!selected) {
-      showNotice("No worker runs in this project yet. Start one in DAX to see its changes and checks here.")
+      selectedRunStatus = undefined
+      setReviewVisible(false)
+      byId("notice").hidden = true
+      byId("review").hidden = true
+      byId("starter").hidden = false
       return
     }
     const run = await read("/review/runs/" + encodeURIComponent(selected))
@@ -274,10 +331,8 @@ async function load() {
 
 for (const tab of tabs) {
   tab.addEventListener("click", () => {
-    for (const item of tabs) {
-      item.setAttribute("aria-pressed", String(item === tab))
-      byId(item.dataset.view).hidden = item !== tab
-    }
+    chosenView = tab.dataset.view
+    showView(chosenView)
   })
 }
 const taskDialog = byId("task-dialog")
@@ -314,7 +369,7 @@ async function refreshModels() {
   }
 }
 
-async function openTask() {
+async function openTask(prefill) {
   if (taskDialog.open) return
   const access = byId("task-access")
   canStartTask = false
@@ -322,6 +377,7 @@ async function openTask() {
   byId("task-error").hidden = true
   access.hidden = false
   access.textContent = "Loading project…"
+  if (typeof prefill === "string") byId("task-intent").value = prefill
   taskDialog.showModal()
   refreshModels()
   try {
@@ -382,7 +438,17 @@ byId("task-form").addEventListener("submit", async (event) => {
 
 byId("run-filter").addEventListener("input", renderQueue)
 byId("refresh").addEventListener("click", load)
-byId("new-task").addEventListener("click", openTask)
+byId("new-task").addEventListener("click", () => openTask())
+byId("quick-intent").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return
+  event.preventDefault()
+  byId("quick-task").requestSubmit()
+})
+byId("quick-task").addEventListener("submit", (event) => {
+  event.preventDefault()
+  const intent = byId("quick-intent").value.trim()
+  if (intent) openTask(intent)
+})
 byId("cancel-task").addEventListener("click", () => taskDialog.close())
 taskDialog.addEventListener("cancel", (event) => {
   if (startingTask) event.preventDefault()
@@ -390,8 +456,125 @@ taskDialog.addEventListener("cancel", (event) => {
 taskWorker.addEventListener("change", refreshModels)
 taskModel.addEventListener("change", syncTaskAvailability)
 
+const workspace = byId("workspace")
+const narrowScreen = globalThis.matchMedia("(max-width: 759px)")
+const runToggle = byId("runs-toggle")
+const taskPane = byId("task-pane-button")
+const reviewPane = byId("review-pane-button")
+
+function setRail(open) {
+  workspace.dataset.rail = open ? "open" : "closed"
+  runToggle.setAttribute("aria-expanded", String(open))
+}
+
+function focusPane(pane) {
+  workspace.dataset.focus = pane
+  taskPane.setAttribute("aria-pressed", String(pane === "task"))
+  reviewPane.setAttribute("aria-pressed", String(pane === "review"))
+  if (narrowScreen.matches) setRail(false)
+}
+
+function setReviewVisible(visible) {
+  workspace.dataset.review = visible ? "visible" : "empty"
+  byId("review-panel").hidden = !visible
+  byId("review-divider").hidden = !visible
+  byId("pane-switch").hidden = !visible
+  if (!visible) focusPane("task")
+}
+
+function syncRail() {
+  setRail(!narrowScreen.matches)
+}
+
+runToggle.addEventListener("click", () => setRail(workspace.dataset.rail !== "open"))
+narrowScreen.addEventListener("change", syncRail)
+taskPane.addEventListener("click", () => focusPane("task"))
+reviewPane.addEventListener("click", () => focusPane("review"))
+byId("copy-run-id").addEventListener("click", async () => {
+  const button = byId("copy-run-id")
+  try {
+    await globalThis.navigator.clipboard.writeText(button.dataset.runId)
+    button.textContent = "Copied"
+    setTimeout(() => {
+      button.textContent = "Copy run ID"
+    }, 1500)
+  } catch {
+    button.textContent = button.dataset.runId
+  }
+})
+syncRail()
+
+const divider = byId("review-divider")
+
+function resizeReview(width) {
+  const bounds = workspace.getBoundingClientRect()
+  const maximum = Math.min(720, Math.floor(bounds.width * 0.48))
+  const next = Math.min(maximum, Math.max(330, Math.round(width)))
+  workspace.style.setProperty("--review-width", `${next}px`)
+}
+
+const reviewPanel = byId("review-panel")
+new globalThis.ResizeObserver(([entry]) => {
+  if (entry.contentRect.width < 330) return
+  divider.setAttribute("aria-valuemax", String(Math.min(720, Math.floor(workspace.clientWidth * 0.48))))
+  divider.setAttribute("aria-valuenow", String(Math.round(entry.contentRect.width)))
+}).observe(reviewPanel)
+
+divider.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return
+  event.preventDefault()
+  divider.setPointerCapture(event.pointerId)
+})
+divider.addEventListener("pointermove", (event) => {
+  if (divider.hasPointerCapture(event.pointerId)) {
+    resizeReview(workspace.getBoundingClientRect().right - event.clientX)
+  }
+})
+divider.addEventListener("keydown", (event) => {
+  const delta = { ArrowLeft: 24, ArrowRight: -24 }[event.key]
+  if (!delta) return
+  event.preventDefault()
+  resizeReview(reviewPanel.getBoundingClientRect().width + delta)
+})
+
+const themeButton = byId("theme")
+const preferredTheme = globalThis.matchMedia("(prefers-color-scheme: dark)")
+const themeKey = "dax-workspace-theme"
+let theme = null
+try {
+  theme = globalThis.localStorage.getItem(themeKey)
+} catch {
+  // The workspace still follows the system appearance without local storage.
+}
+
+function renderTheme() {
+  const dark = theme === null ? preferredTheme.matches : theme === "dark"
+  document.documentElement.dataset.theme = dark ? "dark" : "light"
+  themeButton.textContent = dark ? "Light" : "Dark"
+  themeButton.setAttribute("aria-label", dark ? "Switch to light theme" : "Switch to dark theme")
+}
+
+themeButton.addEventListener("click", () => {
+  theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
+  renderTheme()
+  try {
+    globalThis.localStorage.setItem(themeKey, theme)
+  } catch {
+    // The change still applies for the current page.
+  }
+})
+preferredTheme.addEventListener("change", renderTheme)
+renderTheme()
+
+document.addEventListener("keydown", (event) => {
+  if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k" || taskDialog.open) return
+  event.preventDefault()
+  setRail(true)
+  byId("run-filter").focus()
+})
+
 setInterval(() => {
   if (document.hidden || taskDialog.open || byId("refresh").disabled) return
-  if (["created", "compiled", "queued", "running"].includes(selectedRunStatus)) load()
+  if (activeStatuses.has(selectedRunStatus)) load()
 }, 5_000)
 load()

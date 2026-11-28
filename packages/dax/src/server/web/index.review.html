@@ -9,40 +9,102 @@
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/review" aria-label="DAX review home"
-        ><span class="brand-mark" aria-hidden="true">D</span> DAX</a
-      >
-      <span class="app-name">Workspace</span>
-      <button id="new-task" class="action primary" type="button">New task</button>
-      <button id="refresh" class="action" type="button">Refresh</button>
+      <div class="brand-group">
+        <a class="brand" href="/review" aria-label="DAX workspace home"
+          ><span class="brand-mark" aria-hidden="true">D</span> DAX</a
+        >
+        <button
+          id="runs-toggle"
+          class="action rail-toggle"
+          type="button"
+          aria-controls="run-sidebar"
+          aria-expanded="false"
+        >
+          Runs
+        </button>
+      </div>
+      <div id="pane-switch" class="pane-switch" aria-label="Workspace panes" hidden>
+        <button id="task-pane-button" type="button" aria-controls="main" aria-pressed="true">Task</button>
+        <button id="review-pane-button" type="button" aria-controls="review-panel" aria-pressed="false">Review</button>
+      </div>
+      <div class="toolbar">
+        <button id="refresh" class="action" type="button">Refresh</button>
+        <button id="theme" class="action" type="button" aria-label="Switch color theme">Dark</button>
+      </div>
     </header>
 
-    <div class="workspace">
-      <aside class="sidebar" aria-label="Worker runs">
+    <div id="workspace" class="workspace" data-focus="task">
+      <aside id="run-sidebar" class="sidebar" aria-label="Worker runs">
         <div class="sidebar-head">
-          <h2>Worker runs</h2>
-          <p id="queue-status" role="status">Loading runs…</p>
+          <button id="new-task" class="action primary" type="button">New task</button>
           <label class="visually-hidden" for="run-filter">Search worker runs</label>
-          <input id="run-filter" type="search" placeholder="Search runs" />
+          <input id="run-filter" type="search" placeholder="Find a run" />
+          <p id="queue-status" role="status">Loading runs…</p>
         </div>
         <nav id="run-list" aria-label="Run history"></nav>
       </aside>
 
-      <main id="main">
-        <div id="notice" class="empty" role="status">Loading workspace…</div>
-        <article id="review" hidden>
-          <div class="run-header">
-            <p id="repository" class="repo"></p>
-            <h1 id="intent"></h1>
-            <div class="run-meta">
-              <span id="status" class="pill"></span>
-              <time id="created"></time>
-              <code id="run-id"></code>
-            </div>
-            <div id="run-error" class="callout error" hidden></div>
+      <main id="main" class="conversation">
+        <div class="conversation-scroll">
+          <div class="conversation-content">
+            <div id="notice" class="empty" role="status">Loading workspace…</div>
+            <section id="starter" class="starter" hidden>
+              <h1>What should DAX work on?</h1>
+              <p>Start a task in this project, then follow the run and review its changes in the workspace.</p>
+            </section>
+            <article id="review" hidden>
+              <div class="run-header">
+                <p id="repository" class="repo"></p>
+                <h1 id="intent"></h1>
+                <div class="run-meta">
+                  <span id="status" class="pill"></span>
+                  <time id="created"></time>
+                  <button id="copy-run-id" class="run-id" type="button" title="Copy run ID" aria-label="Copy run ID">
+                    Copy run ID
+                  </button>
+                </div>
+                <div id="run-error" class="callout error" hidden></div>
+              </div>
+              <section id="activity" aria-labelledby="activity-title">
+                <h2 id="activity-title">Activity</h2>
+                <div id="activity-events"></div>
+              </section>
+            </article>
           </div>
+        </div>
+        <div class="composer-dock">
+          <form id="quick-task" class="composer">
+            <label class="visually-hidden" for="quick-intent">Describe a new task</label>
+            <textarea
+              id="quick-intent"
+              rows="2"
+              maxlength="20000"
+              required
+              placeholder="Describe a task for DAX…"
+            ></textarea>
+            <div class="composer-actions">
+              <span>Worker, allowed paths, and checks are set before launch.</span>
+              <button type="submit" class="action primary">Set up task <span aria-hidden="true">↗</span></button>
+            </div>
+          </form>
+        </div>
+      </main>
 
-          <div class="tabs" aria-label="Run sections">
+      <div
+        id="review-divider"
+        role="separator"
+        tabindex="0"
+        aria-label="Resize review panel"
+        aria-orientation="vertical"
+        aria-valuemin="330"
+        aria-valuemax="620"
+        aria-valuenow="420"
+        hidden
+      ></div>
+      <aside id="review-panel" class="review-panel" aria-labelledby="review-title" hidden>
+        <div class="review-bar">
+          <h2 id="review-title">Review</h2>
+          <div class="tabs" aria-label="Review sections">
             <button type="button" data-view="changes" aria-pressed="true" aria-controls="changes">
               Changes <span id="change-count"></span>
             </button>
@@ -51,11 +113,13 @@
             </button>
             <button type="button" data-view="approval" aria-pressed="false" aria-controls="approval">Approval</button>
           </div>
+        </div>
+        <div class="review-scroll">
           <section id="changes" class="view" aria-label="Changes">
             <div id="patch-panel" class="panel">
               <div class="panel-head">
                 <h2>Saved patch</h2>
-                <a id="patch-download" class="action" download="dax-review.patch" hidden>Download patch</a>
+                <a id="patch-download" class="action" download="dax-review.patch" hidden>Download</a>
               </div>
               <div id="file-list"></div>
               <div id="patch"></div>
@@ -63,8 +127,8 @@
           </section>
           <section id="checks" class="view" aria-label="Checks" hidden></section>
           <section id="approval" class="view" aria-label="Approval" hidden></section>
-        </article>
-      </main>
+        </div>
+      </aside>
     </div>
     <dialog id="task-dialog" aria-labelledby="task-title">
       <form id="task-form" method="post">

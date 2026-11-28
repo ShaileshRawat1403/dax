@@ -150,6 +150,10 @@ test("web review reads a project's durable worker review and serves the browser 
       status: "waiting_approval",
       changes: ["src/retry.ts"],
       patch,
+      activity: expect.arrayContaining([
+        expect.objectContaining({ eventType: "verification_recorded" }),
+        expect.objectContaining({ eventType: "approval_requested" }),
+      ]),
       verification: { checks: [{ status: "passed", command: "bun test" }] },
       approvals: [{ status: "pending", expectedConsequence: "The reviewed patch becomes an approved artifact." }],
     })
