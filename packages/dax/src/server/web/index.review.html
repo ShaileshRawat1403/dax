@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Review · DAX</title>
+    <title>Workspace · DAX</title>
     <link rel="stylesheet" href="/review/review.css" />
     <script type="module" src="/review/review.js"></script>
   </head>
@@ -12,7 +12,8 @@
       <a class="brand" href="/review" aria-label="DAX review home"
         ><span class="brand-mark" aria-hidden="true">D</span> DAX</a
       >
-      <span class="app-name">Review workspace</span>
+      <span class="app-name">Workspace</span>
+      <button id="new-task" class="action primary" type="button">New task</button>
       <button id="refresh" class="action" type="button">Refresh</button>
     </header>
 
@@ -21,6 +22,8 @@
         <div class="sidebar-head">
           <h2>Worker runs</h2>
           <p id="queue-status" role="status">Loading runs…</p>
+          <label class="visually-hidden" for="run-filter">Search worker runs</label>
+          <input id="run-filter" type="search" placeholder="Search runs" />
         </div>
         <nav id="run-list" aria-label="Run history"></nav>
       </aside>
@@ -63,5 +66,63 @@
         </article>
       </main>
     </div>
+    <dialog id="task-dialog" aria-labelledby="task-title">
+      <form id="task-form" method="post">
+        <div class="dialog-head">
+          <div>
+            <h2 id="task-title">New task</h2>
+            <p id="task-repository" class="hint"></p>
+          </div>
+          <button id="cancel-task" class="action" type="button">Close</button>
+        </div>
+        <div class="task-fields">
+          <label for="task-intent">What should DAX do?</label>
+          <textarea
+            id="task-intent"
+            rows="4"
+            required
+            maxlength="20000"
+            placeholder="Fix a bug, add a test, or make a small change…"
+            autofocus
+          ></textarea>
+          <label for="task-worker">Worker</label>
+          <select id="task-worker">
+            <option value="codex">Codex CLI</option>
+            <option value="claude">Claude Code</option>
+            <option value="antigravity">Antigravity CLI</option>
+            <option value="gemini">Gemini CLI</option>
+          </select>
+          <div id="task-model-field" hidden>
+            <label for="task-model">Antigravity model</label>
+            <select id="task-model"></select>
+            <p id="model-status" class="hint" role="status"></p>
+          </div>
+          <div class="task-columns">
+            <div>
+              <label for="task-scope">Allowed paths</label>
+              <textarea id="task-scope" rows="3" placeholder="src/**" required aria-describedby="scope-hint"></textarea>
+              <p id="scope-hint" class="hint">Repository paths or globs, one per line.</p>
+            </div>
+            <div>
+              <label for="task-checks">Verification commands</label>
+              <textarea
+                id="task-checks"
+                rows="3"
+                placeholder="bun test"
+                required
+                aria-describedby="checks-hint"
+              ></textarea>
+              <p id="checks-hint" class="hint">One command per line.</p>
+            </div>
+          </div>
+          <p id="task-access" class="callout" role="status" hidden></p>
+          <p id="task-error" class="callout error" role="alert" hidden></p>
+        </div>
+        <div class="dialog-foot">
+          <p class="hint">DAX runs the worker in a disposable checkout and pauses for review.</p>
+          <button id="start-task" type="submit" class="action primary" disabled>Start task</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -6,6 +6,8 @@ import { compileWithRunId } from "@/execution/compiler"
 import { ContractGuardian } from "@/execution/contract-guardian"
 import { Instance } from "@/project/instance"
 import { Session } from "@/session"
+import * as Secrets from "@/secrets/secrets-loader"
+import { RunGateway } from "../run-gateway"
 import {
   addApprovalEvent,
   appendEventOnly,
@@ -131,7 +133,7 @@ test("web review reads a project's durable worker review and serves the browser 
     const page = await read("/review")
     expect(page.status).toBe(200)
     expect(page.headers.get("content-security-policy")).toContain("script-src 'self'")
-    expect(await page.text()).toContain("Review workspace")
+    expect(await page.text()).toContain("New task")
     expect((await read("/review/review.js")).headers.get("content-type")).toContain("text/javascript")
     expect((await read("/review/review.css")).headers.get("content-type")).toContain("text/css")
 
@@ -151,6 +153,49 @@ test("web review reads a project's durable worker review and serves the browser 
       verification: { checks: [{ status: "passed", command: "bun test" }] },
       approvals: [{ status: "pending", expectedConsequence: "The reviewed patch becomes an approved artifact." }],
     })
+
+    const secret = spyOn(Secrets, "getSecrets").mockResolvedValue({ serverPassword: undefined } as never)
+    const create = spyOn(RunGateway, "createRun").mockResolvedValue({
+      runId,
+      workflowClass: "worker_run",
+    } as Awaited<ReturnType<typeof RunGateway.createRun>>)
+    try {
+      const sendTask = (body: object, authorized = false) =>
+        app.request("http://localhost:4096/review/runs", {
+          method: "POST",
+          headers: {
+            host: "localhost:4096",
+            "content-type": "application/json",
+            ...(authorized ? { authorization: `Basic ${btoa("dax:fixture-password")}` } : {}),
+          },
+          body: JSON.stringify(body),
+        })
+      const task = {
+        workerId: "codex",
+        task: "Add a test",
+        writeScope: ["src/**"],
+        verification: ["bun test"],
+      }
+      expect((await sendTask(task)).status).toBe(403)
+      secret.mockResolvedValue({ serverPassword: "fixture-password" } as never)
+      expect((await sendTask({ ...task, repoPath: other }, true)).status).toBe(400)
+      expect((await sendTask({ ...task, verification: [] }, true)).status).toBe(400)
+      expect(create).not.toHaveBeenCalled()
+      const started = await sendTask(task, true)
+      expect(started.status).toBe(200)
+      expect(await started.json()).toEqual({ runId })
+      expect(create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workflowHint: "worker_run",
+          intent: { kind: "workflow_step", input: task.task, repoPath: directory },
+          personaPreset: { personaId: "governed-worker", providerHint: "worker:codex" },
+          workerConstraints: expect.objectContaining({ writeScope: task.writeScope, verification: task.verification }),
+        }),
+      )
+    } finally {
+      create.mockRestore()
+      secret.mockRestore()
+    }
 
     await setLaunchDirectory(other)
     expect((await read(`/review/runs/${runId}`)).status).toBe(404)

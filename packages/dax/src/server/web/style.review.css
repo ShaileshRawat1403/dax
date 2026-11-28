@@ -376,3 +376,123 @@ h1 {
     padding-top: 22px;
   }
 }
+
+.topbar #new-task {
+  margin-left: auto;
+}
+.topbar #refresh {
+  margin-left: 0;
+}
+.action.primary {
+  background: var(--accent);
+  color: white;
+  border-color: var(--accent);
+}
+.action.primary:hover {
+  background: #803117;
+}
+.action:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+input,
+textarea,
+select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  padding: 8px 10px;
+}
+#run-filter {
+  width: 100%;
+  margin-top: 12px;
+  font-size: 13px;
+}
+#task-dialog {
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 0;
+  width: min(620px, calc(100vw - 28px));
+  max-height: calc(100vh - 28px);
+  box-shadow: 0 24px 65px #241f1a22;
+}
+#task-dialog::backdrop {
+  background: #241f1a55;
+}
+.dialog-head,
+.dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+}
+.dialog-head {
+  border-bottom: 1px solid var(--border);
+}
+.dialog-head h2 {
+  font-size: 19px;
+  margin-bottom: 4px;
+}
+.dialog-foot {
+  border-top: 1px solid var(--border);
+}
+.dialog-foot button {
+  flex-shrink: 0;
+}
+.task-fields {
+  display: grid;
+  gap: 8px;
+  padding: 15px 20px;
+}
+.task-fields label {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+  margin-top: 5px;
+}
+.task-fields :is(textarea, select) {
+  width: 100%;
+  font-size: 14px;
+}
+.task-fields textarea {
+  resize: vertical;
+}
+.task-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.task-columns label,
+#task-model-field label {
+  margin-bottom: 6px;
+}
+.task-columns .hint,
+#model-status {
+  margin-top: 4px;
+}
+@media (max-width: 470px) {
+  .app-name {
+    display: none;
+  }
+  .task-columns {
+    grid-template-columns: 1fr;
+  }
+  .dialog-head,
+  .dialog-foot,
+  .task-fields {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+}

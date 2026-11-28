@@ -1,4 +1,9 @@
 import { Hono } from "hono"
+import { z } from "zod"
+import { Instance } from "@/project/instance"
+import { getSecrets } from "@/secrets/secrets-loader"
+import { ExternalWorkerId } from "@/worker/worker-adapter"
+import { buildGovernedWorkerRunRequest } from "../worker-launch-request"
 import { Identifier } from "@/id/id"
 import { Session } from "@/session"
 import { Storage } from "@/storage/storage"
@@ -13,6 +18,17 @@ function embeddedText(asset: unknown): string {
   if (typeof asset !== "string") throw new TypeError("DAX review assets must be loaded as text")
   return asset
 }
+
+const launchInput = z
+  .object({
+    workerId: ExternalWorkerId,
+    task: z.string().trim().min(1).max(20_000),
+    writeScope: z.array(z.string().trim().min(1).max(512)).min(1).max(100),
+    verification: z.array(z.string().trim().min(1).max(512)).min(1).max(20),
+    modelId: z.string().trim().min(1).max(512).optional(),
+    modelName: z.string().trim().min(1).max(512).optional(),
+  })
+  .strict()
 
 export function WebReviewRoutes() {
   return new Hono()
@@ -29,6 +45,36 @@ export function WebReviewRoutes() {
     .get("/", (c) => c.html(embeddedText(page)))
     .get("/review.css", (c) => c.body(styles, 200, { "Content-Type": "text/css; charset=utf-8" }))
     .get("/review.js", (c) => c.body(embeddedText(client), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
+    .get("/project", async (c) =>
+      c.json({
+        repository: Instance.worktree,
+        git: Instance.project.vcs === "git",
+        canStartRuns: Boolean((await getSecrets()).serverPassword),
+      }),
+    )
+    .post("/runs", async (c) => {
+      const origin = c.req.header("origin")
+      if (origin && origin !== new URL(c.req.url).origin) return c.json({ error: "Use the DAX workspace origin." }, 403)
+      if (c.req.header("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        return c.json({ error: "Send the task as JSON." }, 415)
+      }
+      if (Instance.project.vcs !== "git") return c.json({ error: "Open DAX in a Git repository to start a task." }, 400)
+      const parsed = launchInput.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return c.json({ error: "Enter a task, write scope, and verification commands." }, 400)
+      let request
+      try {
+        request = buildGovernedWorkerRunRequest({ ...parsed.data, repoPath: Instance.worktree })
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : "DAX could not validate this task." }, 400)
+      }
+      const run = await RunGateway.createRun({
+        ...request,
+        metadata: { ...request.metadata, initiatedBy: "web-worker-launcher" },
+      })
+      if (run.workflowClass !== "worker_run")
+        return c.json({ error: "DAX did not start a worker run.", runId: run.runId }, 409)
+      return c.json({ runId: run.runId })
+    })
     .get("/runs", async (c) => c.json(await RunGateway.getOverview(50, "worker_run")))
     .get("/runs/:id", async (c) => {
       const parsed = Identifier.schema("session").safeParse(c.req.param("id"))

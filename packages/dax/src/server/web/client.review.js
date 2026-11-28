@@ -19,6 +19,12 @@ const statusLabels = {
   skipped: "Skipped",
 }
 let downloadUrl
+let canStartTask = false
+let startingTask = false
+let selectedRunStatus
+let queueGroups = []
+let selectedQueueRun
+let modelOptions
 
 function node(tag, text, className) {
   const element = document.createElement(tag)
@@ -59,17 +65,19 @@ async function read(path) {
   return response.json()
 }
 
-function renderQueue(groups, selected) {
+function renderQueue() {
   const nav = byId("run-list")
+  const filter = byId("run-filter").value.trim().toLowerCase()
   nav.replaceChildren()
-  for (const [title, items] of groups) {
+  for (const [title, groupItems] of queueGroups) {
+    const items = groupItems.filter((item) => `${item.title ?? ""} ${item.runId}`.toLowerCase().includes(filter))
     if (items.length === 0) continue
     const group = node("section", undefined, "run-group")
     group.append(node("h3", title))
     for (const item of items) {
       const link = node("a", undefined, "run-link")
       link.href = "/review?" + new URLSearchParams({ run: item.runId })
-      if (item.runId === selected) link.setAttribute("aria-current", "page")
+      if (item.runId === selectedQueueRun) link.setAttribute("aria-current", "page")
       link.append(
         node("strong", item.title || item.runId),
         node("small", [label(item.status), date(item.updatedAt)].filter(Boolean).join(" · ")),
@@ -78,6 +86,7 @@ function renderQueue(groups, selected) {
     }
     nav.append(group)
   }
+  if (filter && nav.childElementCount === 0) nav.append(node("p", "No matching runs.", "inset hint"))
 }
 
 function visiblePath(path) {
@@ -189,6 +198,7 @@ function renderApprovals(run) {
 }
 
 function renderRun(run) {
+  selectedRunStatus = run.status
   byId("intent").textContent = run.intent || "Worker run"
   byId("repository").textContent = run.repository || ""
   byId("status").replaceWith(Object.assign(badge(run.status), { id: "status" }))
@@ -209,6 +219,7 @@ function renderRun(run) {
 }
 
 function showNotice(message) {
+  selectedRunStatus = undefined
   const notice = byId("notice")
   notice.textContent = message
   notice.hidden = false
@@ -227,17 +238,17 @@ async function load() {
       const active = overview.activeRuns.filter((run) => run.status !== "waiting_approval")
       selected ??= pending[0]?.runId ?? active[0]?.runId ?? overview.recentRuns[0]?.runId
       queueStatus.textContent = pending.length ? `${pending.length} awaiting review` : "No runs awaiting review"
-      renderQueue(
-        [
-          ["Needs review", pending],
-          ["In progress", active],
-          ["Recent", overview.recentRuns],
-        ],
-        selected,
-      )
+      queueGroups = [
+        ["Needs review", pending],
+        ["In progress", active],
+        ["Recent", overview.recentRuns],
+      ]
+      selectedQueueRun = selected
+      renderQueue()
     } catch {
       queueStatus.textContent = "Could not load worker runs."
-      byId("run-list").replaceChildren()
+      queueGroups = []
+      renderQueue()
       if (!selected) throw new Error("Could not load the review workspace. Refresh to try again.")
     }
     if (!selected) {
@@ -269,5 +280,118 @@ for (const tab of tabs) {
     }
   })
 }
+const taskDialog = byId("task-dialog")
+const taskWorker = byId("task-worker")
+const taskModel = byId("task-model")
+const startTask = byId("start-task")
+
+function syncTaskAvailability() {
+  const modelMissing = taskWorker.value === "antigravity" && !taskModel.value
+  startTask.disabled = !canStartTask || startingTask || modelMissing
+  byId("cancel-task").disabled = startingTask
+}
+
+async function refreshModels() {
+  const showModels = taskWorker.value === "antigravity"
+  byId("task-model-field").hidden = !showModels
+  syncTaskAvailability()
+  if (!showModels || modelOptions) return
+  const status = byId("model-status")
+  status.textContent = "Loading models…"
+  try {
+    const { models } = await read("/runs/agy/models")
+    modelOptions = models
+    const first = Object.assign(node("option", "Choose a model"), { value: "", disabled: true, selected: true })
+    taskModel.replaceChildren(
+      first,
+      ...models.map((model) => Object.assign(node("option", model.name), { value: model.id })),
+    )
+    status.textContent = models.length ? "" : "No authenticated Antigravity models were found."
+  } catch {
+    status.textContent = "DAX could not load Antigravity models. Check `agy models` in your terminal."
+  } finally {
+    syncTaskAvailability()
+  }
+}
+
+async function openTask() {
+  if (taskDialog.open) return
+  const access = byId("task-access")
+  canStartTask = false
+  syncTaskAvailability()
+  byId("task-error").hidden = true
+  access.hidden = false
+  access.textContent = "Loading project…"
+  taskDialog.showModal()
+  refreshModels()
+  try {
+    const project = await read("/review/project")
+    byId("task-repository").textContent = project.git ? project.repository : ""
+    canStartTask = project.git && project.canStartRuns
+    access.hidden = canStartTask
+    if (!project.git) access.textContent = "Open dax web from a Git repository to start a task."
+    else if (!project.canStartRuns)
+      access.textContent = "Start dax web with DAX_SERVER_PASSWORD configured to launch tasks from this workspace."
+  } catch {
+    access.textContent = "DAX could not load the project. Close the form and reopen it to try again."
+  } finally {
+    syncTaskAvailability()
+  }
+}
+
+function lines(id) {
+  return byId(id)
+    .value.split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
+byId("task-form").addEventListener("submit", async (event) => {
+  event.preventDefault()
+  if (startTask.disabled) return
+  const error = byId("task-error")
+  error.hidden = true
+  startingTask = true
+  syncTaskAvailability()
+  startTask.textContent = "Starting…"
+  const workerId = taskWorker.value
+  const model = workerId === "antigravity" ? modelOptions?.find((option) => option.id === taskModel.value) : undefined
+  try {
+    const response = await fetch("/review/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        task: byId("task-intent").value,
+        workerId,
+        writeScope: lines("task-scope"),
+        verification: lines("task-checks"),
+        ...(model ? { modelId: model.id, modelName: model.name } : {}),
+      }),
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok) throw new Error(result?.error || `DAX could not start the task (HTTP ${response.status}).`)
+    location.assign("/review?" + new URLSearchParams({ run: result.runId }))
+  } catch (failure) {
+    error.textContent = failure.message
+    error.hidden = false
+    startingTask = false
+    startTask.textContent = "Start task"
+    syncTaskAvailability()
+  }
+})
+
+byId("run-filter").addEventListener("input", renderQueue)
 byId("refresh").addEventListener("click", load)
+byId("new-task").addEventListener("click", openTask)
+byId("cancel-task").addEventListener("click", () => taskDialog.close())
+taskDialog.addEventListener("cancel", (event) => {
+  if (startingTask) event.preventDefault()
+})
+taskWorker.addEventListener("change", refreshModels)
+taskModel.addEventListener("change", syncTaskAvailability)
+
+setInterval(() => {
+  if (document.hidden || taskDialog.open || byId("refresh").disabled) return
+  if (["created", "compiled", "queued", "running"].includes(selectedRunStatus)) load()
+}, 5_000)
 load()

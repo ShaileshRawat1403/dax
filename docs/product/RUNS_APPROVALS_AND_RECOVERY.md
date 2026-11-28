@@ -127,6 +127,12 @@ graph TB
     style Block fill:#e85d5d,stroke:#a33,color:#fff
 ```
 
+### Local DAX workspace
+
+Run `dax web` from a Git project to see its worker runs and pending reviews. Open a run to inspect the saved patch, check output, and approval status. The Approval panel shows the CLI command for the pending decision.
+
+To start a task from the browser, configure `DAX_SERVER_PASSWORD` before launching `dax web`. Choose an installed worker, describe the task, and enter the permitted repository paths and verification commands. DAX opens the run in the workspace so you can follow it through review.
+
 ### Approval Flow in Soothsayer
 
 If you're using Soothsayer (the web dashboard), approvals appear in the **Inbox**:
