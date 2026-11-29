@@ -34,7 +34,17 @@ export namespace McpAuth {
 
   const filepath = path.join(Global.Path.data, "mcp-auth.json")
 
+  function projectFile(name: string) {
+    const match = /^project:([a-f0-9]{64})$/.exec(name)
+    return match ? path.join(Global.Path.data, "mcp-auth-" + match[1] + ".json") : undefined
+  }
+
   export async function get(mcpName: string): Promise<Entry | undefined> {
+    const scoped = projectFile(mcpName)
+    if (scoped)
+      return Bun.file(scoped)
+        .json()
+        .catch(() => undefined)
     const data = await all()
     return data[mcpName]
   }
@@ -62,16 +72,29 @@ export namespace McpAuth {
   }
 
   export async function set(mcpName: string, entry: Entry, serverUrl?: string): Promise<void> {
-    const file = Bun.file(filepath)
-    const data = await all()
     // Always update serverUrl if provided
     if (serverUrl) {
       entry.serverUrl = serverUrl
     }
-    await Bun.write(file, JSON.stringify({ ...data, [mcpName]: entry }, null, 2), { mode: 0o600 })
+    const scoped = projectFile(mcpName)
+    if (scoped) {
+      await Bun.write(scoped, JSON.stringify(entry), { mode: 0o600 })
+      return
+    }
+    const data = await all()
+    await Bun.write(filepath, JSON.stringify({ ...data, [mcpName]: entry }, null, 2), { mode: 0o600 })
   }
 
   export async function remove(mcpName: string): Promise<void> {
+    const scoped = projectFile(mcpName)
+    if (scoped) {
+      await Bun.file(scoped)
+        .delete()
+        .catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error
+        })
+      return
+    }
     const file = Bun.file(filepath)
     const data = await all()
     delete data[mcpName]

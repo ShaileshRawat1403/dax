@@ -3146,3 +3146,23 @@ button.tray-chip[aria-expanded="true"] {
     display: none;
   }
 }
+
+.extension-editor {
+  display: grid;
+  gap: 9px;
+  padding: 10px 2px 4px;
+}
+.extension-field {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+}
+.extension-oauth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.extension-oauth a {
+  text-decoration: none;
+}
