@@ -422,13 +422,29 @@ export async function status(worktree: string) {
  * Populated during config load; empty when the worktree is trusted.
  */
 let withheld: Executable = empty
+// One process can serve several projects (the web workspace switches between
+// them), so each config load also records its withheld set by trust root. A
+// reader asking about a specific root is never handed another project's set.
+let withheldRoot: string | undefined
+const withheldByRoot = new Map<string, Executable>()
 
-export function setWithheld(value: Executable) {
+function record(value: Executable) {
   withheld = value
+  if (withheldRoot !== undefined) withheldByRoot.set(withheldRoot, value)
+}
+
+export function setWithheld(value: Executable, root?: string) {
+  withheldRoot = root
+  record(value)
 }
 
 export function getWithheld(): Executable {
   return withheld
+}
+
+/** What config load withheld for this trust root, or undefined when no load for it was recorded. */
+export function withheldFor(root: string): Executable | undefined {
+  return withheldByRoot.get(root)
 }
 
 /**
@@ -438,12 +454,12 @@ export function getWithheld(): Executable {
  */
 export function noteWithheldTools(tools: readonly string[]) {
   const { toolScanFailure: _cleared, ...rest } = withheld
-  withheld = { ...rest, tools: [...tools] }
+  record({ ...rest, tools: [...tools] })
 }
 
 /** Tool discovery could not read the project's tool folders; nothing was imported. */
 export function noteWithheldToolScanFailure(failure: ToolScanFailure) {
-  withheld = { ...withheld, tools: [], toolScanFailure: failure }
+  record({ ...withheld, tools: [], toolScanFailure: failure })
 }
 
 /**
@@ -452,10 +468,10 @@ export function noteWithheldToolScanFailure(failure: ToolScanFailure) {
  */
 export function noteWithheldPlugins(specifiers: readonly string[], files: readonly string[]) {
   const { pluginScanFailure: _cleared, ...rest } = withheld
-  withheld = { ...rest, plugins: [...specifiers], pluginFiles: [...files] }
+  record({ ...rest, plugins: [...specifiers], pluginFiles: [...files] })
 }
 
 /** Plugin loading could not read the project's plugin files; none were imported. */
 export function noteWithheldPluginScanFailure(specifiers: readonly string[], failure: ToolScanFailure) {
-  withheld = { ...withheld, plugins: [...specifiers], pluginFiles: [], pluginScanFailure: failure }
+  record({ ...withheld, plugins: [...specifiers], pluginFiles: [], pluginScanFailure: failure })
 }
