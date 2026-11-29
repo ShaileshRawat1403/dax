@@ -5,6 +5,7 @@ import { fileURLToPath } from "url"
 import { Global } from "../global"
 import { Log } from "../util/log"
 import { NamedError } from "@dax-ai/util/error"
+import { Instance } from "./instance"
 
 /**
  * Workspace trust for project-scoped configuration.
@@ -418,33 +419,59 @@ export async function status(worktree: string) {
 }
 
 /**
- * What the current session withheld, for the CLI and the interface to report.
- * Populated during config load; empty when the worktree is trusted.
+ * What config load withheld, for the CLI and the interface to report.
+ *
+ * Keyed by working directory, not by trust root. Config is resolved by walking
+ * up from the directory DAX was opened in, so two directories in one worktree
+ * can declare different executable configuration, and each has its own cached
+ * instance. The report therefore belongs to the directory. Trust decisions stay
+ * keyed by trust root (`root()`, `trust()`, `isTrusted()`): the operator trusts
+ * a worktree, bound to the digest of exactly the set they reviewed.
+ *
+ * Every writer records into the entry of the instance it runs in, so discovery
+ * in one project can never change another project's report. Entries are
+ * removed when their instance is disposed; the next config load records again.
  */
-let withheld: Executable = empty
-// One process can serve several projects (the web workspace switches between
-// them), so each config load also records its withheld set by trust root. A
-// reader asking about a specific root is never handed another project's set.
-let withheldRoot: string | undefined
-const withheldByRoot = new Map<string, Executable>()
+const withheldByDirectory = new Map<string, Executable>()
+let tracked: ReturnType<typeof Instance.state<{ directory: string }>> | undefined
 
-function record(value: Executable) {
-  withheld = value
-  if (withheldRoot !== undefined) withheldByRoot.set(withheldRoot, value)
+function currentDirectory(): string | undefined {
+  try {
+    return Instance.directory
+  } catch {
+    // Outside an instance there is no project whose report could change.
+    return undefined
+  }
 }
 
-export function setWithheld(value: Executable, root?: string) {
-  withheldRoot = root
-  record(value)
+function record(update: (previous: Executable) => Executable) {
+  const directory = currentDirectory()
+  if (directory === undefined) return
+  // Created on first use: this module is imported while the instance module may still be loading.
+  tracked ??= Instance.state(
+    () => ({ directory: Instance.directory }),
+    async ({ directory }) => {
+      withheldByDirectory.delete(directory)
+    },
+  )
+  tracked()
+  withheldByDirectory.set(directory, update(withheldByDirectory.get(directory) ?? empty))
 }
 
+/** Config load records what it withheld for the current instance's directory. */
+export function setWithheld(value: Executable) {
+  record(() => value)
+}
+
+/** What the current instance withheld; empty outside an instance or before config load. */
 export function getWithheld(): Executable {
-  return withheld
+  const directory = currentDirectory()
+  return (directory !== undefined && withheldByDirectory.get(directory)) || empty
 }
 
-/** What config load withheld for this trust root, or undefined when no load for it was recorded. */
-export function withheldFor(root: string): Executable | undefined {
-  return withheldByRoot.get(root)
+/** What config load withheld for a working directory, or undefined when none was recorded. */
+export function withheldFor(directory: string): Executable | undefined {
+  return withheldByDirectory.get(path.resolve(directory))
 }
 
 /**
@@ -453,13 +480,12 @@ export function withheldFor(root: string): Executable | undefined {
  * Keep the report current so `dax trust` shows the set that would be approved.
  */
 export function noteWithheldTools(tools: readonly string[]) {
-  const { toolScanFailure: _cleared, ...rest } = withheld
-  record({ ...rest, tools: [...tools] })
+  record(({ toolScanFailure: _cleared, ...rest }) => ({ ...rest, tools: [...tools] }))
 }
 
 /** Tool discovery could not read the project's tool folders; nothing was imported. */
 export function noteWithheldToolScanFailure(failure: ToolScanFailure) {
-  record({ ...withheld, tools: [], toolScanFailure: failure })
+  record((previous) => ({ ...previous, tools: [], toolScanFailure: failure }))
 }
 
 /**
@@ -467,11 +493,10 @@ export function noteWithheldToolScanFailure(failure: ToolScanFailure) {
  * when config loaded, so it did not import the project's plugins.
  */
 export function noteWithheldPlugins(specifiers: readonly string[], files: readonly string[]) {
-  const { pluginScanFailure: _cleared, ...rest } = withheld
-  record({ ...rest, plugins: [...specifiers], pluginFiles: [...files] })
+  record(({ pluginScanFailure: _cleared, ...rest }) => ({ ...rest, plugins: [...specifiers], pluginFiles: [...files] }))
 }
 
 /** Plugin loading could not read the project's plugin files; none were imported. */
 export function noteWithheldPluginScanFailure(specifiers: readonly string[], failure: ToolScanFailure) {
-  record({ ...withheld, plugins: [...specifiers], pluginFiles: [], pluginScanFailure: failure })
+  record((previous) => ({ ...previous, plugins: [...specifiers], pluginFiles: [], pluginScanFailure: failure }))
 }
