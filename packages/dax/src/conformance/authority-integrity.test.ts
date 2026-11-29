@@ -97,6 +97,8 @@ describe("P0 authority integrity", () => {
     await fs.mkdir(testProject, { recursive: true })
     await $`git init`.quiet().cwd(testProject)
     await fs.mkdir(path.join(testHome, ".config", "dax"), { recursive: true })
+    // Let intent refinement use its offline fallback before the mocked model turn.
+    await fs.writeFile(path.join(testProject, "dax.json"), JSON.stringify({ enabled_providers: [] }))
 
     await Instance.provide({
       directory: testProject,

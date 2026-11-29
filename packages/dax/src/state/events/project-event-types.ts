@@ -23,20 +23,24 @@ const ProjectFactSchema = z.object({
 
 export type ProjectFact = z.infer<typeof ProjectFactSchema>
 
+// Each variant is strict at the top level on purpose. The envelope schemas join
+// these variants with a strict envelope through .and(). Since zod 4.6 an
+// intersection rejects an unknown top-level field only when both sides are
+// strict, so a loose variant here would let undeclared envelope fields through.
 export const ProjectEventPayloadSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("project_initialized"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("project_settings_adopted"), payload: z.object({
+  z.strictObject({ type: z.literal("project_initialized"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("project_settings_adopted"), payload: z.object({
     snapshot: ProjectSettingsSnapshotSchema, priorLegacyDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
   }).strict() }),
-  z.object({ type: z.literal("project_settings_replaced"), payload: z.object({
+  z.strictObject({ type: z.literal("project_settings_replaced"), payload: z.object({
     snapshot: ProjectSettingsSnapshotSchema, priorSettingsEventId: z.string().min(1),
   }).strict() }),
-  z.object({ type: z.literal("project_fact_promoted"), payload: z.object({ fact: ProjectFactSchema }).strict() }),
-  z.object({
+  z.strictObject({ type: z.literal("project_fact_promoted"), payload: z.object({ fact: ProjectFactSchema }).strict() }),
+  z.strictObject({
     type: z.literal("project_fact_superseded"),
     payload: z.object({ priorFactId: z.string().min(1), replacement: ProjectFactSchema }).strict(),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("project_fact_retired"),
     payload: z.object({ factId: z.string().min(1), reason: canonicalText(1024) }).strict(),
   }),

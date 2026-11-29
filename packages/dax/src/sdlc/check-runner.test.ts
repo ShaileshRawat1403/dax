@@ -5,6 +5,7 @@ import path from "path"
 import { runCheck } from "./check-runner"
 import { Shell } from "@/shell/shell"
 import type { CheckDefinition } from "./check-types"
+import { isProcessRunning } from "@/util/process-running"
 
 // Clean-exit reaping uses POSIX process groups; Windows timeout-tree cleanup
 // remains covered above through Shell.killTree's taskkill branch.
@@ -88,9 +89,7 @@ describe("SDLC check runner", () => {
       let gone = false
       const deadline = Date.now() + 5_000
       while (Date.now() < deadline) {
-        try {
-          process.kill(descendantPid!, 0)
-        } catch {
+        if (!isProcessRunning(descendantPid!)) {
           gone = true
           break
         }
@@ -162,9 +161,7 @@ describe("SDLC check runner", () => {
     let gone = false
     const deadline = Date.now() + 5_000
     while (Date.now() < deadline) {
-      try {
-        process.kill(descendantPid, 0)
-      } catch {
+      if (!isProcessRunning(descendantPid)) {
         gone = true
         break
       }

@@ -45,6 +45,41 @@ describe("dynamic descriptive identity and catalog generations", () => {
     expect(() => validationMetadata({ literal })).not.toThrow()
   })
 
+  test("a lazy schema keeps its fingerprint after first use and still detects a swapped inner schema", () => {
+    const json = z.json()
+    const shape = { metadata: z.record(z.string(), json) }
+    const before = validationMetadata(shape)
+    z.object(shape).parse({ metadata: { a: [1, "x", null, { b: true }] } })
+    const after = validationMetadata(shape)
+    expect(after.key).toBe(before.key)
+    expect(after.references).toEqual(before.references)
+
+    // Replacing the def's cached inner schema after binding still counts as a change.
+    const def = json._zod.def as { _cachedInner?: unknown }
+    if ("_cachedInner" in def) {
+      const cached = def._cachedInner
+      def._cachedInner = z.any()
+      expect(validationMetadata(shape).key).not.toBe(before.key)
+      def._cachedInner = cached
+    }
+  })
+
+  test("replacing the validator a lazy schema actually parses with changes its fingerprint", () => {
+    const lazy = z.lazy(() => z.string())
+    const shape = { name: lazy }
+    expect(lazy.safeParse("ok").success).toBe(true)
+    const before = validationMetadata(shape)
+
+    // Swap the inner schema parsing uses for one with a refinement that rejects everything.
+    Object.defineProperty(lazy._zod, "innerType", {
+      value: z.string().refine(() => false),
+      configurable: true,
+      writable: true,
+    })
+    expect(lazy.safeParse("ok").success).toBe(false)
+    expect(validationMetadata(shape).key).not.toBe(before.key)
+  })
+
   test("unchanged rediscovery preserves an existing generation", () => {
     const catalog = createDynamicCatalog()
     const original = entry()

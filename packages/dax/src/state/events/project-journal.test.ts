@@ -444,7 +444,12 @@ describe("project-owned journal", () => {
         await initializeProjectJournal()
         const [genesis] = await readProjectEvents()
         const key = ["project_events", Instance.project.id, "events.json"]
-        for (const corrupt of [[{ ...genesis, scopeId: "other" }], [{ ...genesis, seq: 2 }]]) {
+        // An undeclared top-level field must be refused, not silently dropped.
+        for (const corrupt of [
+          [{ ...genesis, scopeId: "other" }],
+          [{ ...genesis, seq: 2 }],
+          [{ ...genesis, undeclaredEnvelopeField: true }],
+        ]) {
           await Storage.write(key, corrupt)
           expect(await rejection(readProjectEvents())).toBeInstanceOf(Error)
           expect(await rejection(initializeProjectJournal())).toBeInstanceOf(Error)
