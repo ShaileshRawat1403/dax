@@ -95,6 +95,11 @@ export function validationMetadata(shape: z.ZodRawShape) {
       ]
     }
     if (value instanceof z.core.$ZodType || value instanceof z.core.$ZodCheck) {
+      // Since zod 4.6 a lazy schema stores its resolved inner schema on its def
+      // (`_cachedInner`) the first time it is used. Resolve it before reading the
+      // def, so the fingerprint is the same before and after first use and still
+      // covers the inner schema: swapping that cache later remains a change.
+      if (value instanceof z.core.$ZodLazy) void value._zod.innerType
       references.push(value)
       return ["zod", references.length - 1, visit(value._zod.def)]
     }

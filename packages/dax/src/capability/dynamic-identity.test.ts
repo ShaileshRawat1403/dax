@@ -45,6 +45,23 @@ describe("dynamic descriptive identity and catalog generations", () => {
     expect(() => validationMetadata({ literal })).not.toThrow()
   })
 
+  test("a lazy schema keeps its fingerprint after first use and still detects a swapped inner schema", () => {
+    const json = z.json()
+    const shape = { metadata: z.record(z.string(), json) }
+    const before = validationMetadata(shape)
+    z.object(shape).parse({ metadata: { a: [1, "x", null, { b: true }] } })
+    const after = validationMetadata(shape)
+    expect(after.key).toBe(before.key)
+    expect(after.references).toEqual(before.references)
+
+    // Replacing the resolved inner schema after binding must still count as a change.
+    const def = json._zod.def as { _cachedInner?: unknown }
+    if ("_cachedInner" in def) {
+      def._cachedInner = z.any()
+      expect(validationMetadata(shape).key).not.toBe(before.key)
+    }
+  })
+
   test("unchanged rediscovery preserves an existing generation", () => {
     const catalog = createDynamicCatalog()
     const original = entry()
