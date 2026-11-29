@@ -228,11 +228,121 @@ test("splitPatch reads exact paths from a real Git patch with quoted, Unicode, a
   }
 })
 
-test("readGitPath decodes Git C-quoted names and pathKey matches NFC and NFD forms", () => {
+test("readGitPath decodes Git C-quoted names", () => {
   expect(model.readGitPath('"a/say \\"hi\\".txt" "b/x"')).toEqual({ name: 'a/say "hi".txt', rest: ' "b/x"' })
   expect(model.readGitPath('"a/na\\303\\257ve\\tx"')).toEqual({ name: "a/naïve\tx", rest: "" })
   expect(model.readGitPath("a/plain")).toBeUndefined()
-  expect(model.pathKey("café.md")).toBe(model.pathKey("café.md"))
+})
+
+const composed = "caf\u00e9.md"
+const decomposed = "cafe\u0301.md"
+
+test("matchSections uses exact paths and falls back to NFC only for a unique pair", () => {
+  const sections = [{ path: composed }, { path: decomposed }, { path: "src/util.ts" }]
+  const both = model.matchSections([composed, decomposed, "src/util.ts"], sections)
+  expect(both.get(composed)).toBe(sections[0])
+  expect(both.get(decomposed)).toBe(sections[1])
+  expect(both.get("src/util.ts")).toBe(sections[2])
+
+  // A change list recorded in the other normalization still finds its only counterpart.
+  const single = model.matchSections([composed], [{ path: decomposed }])
+  expect(single.get(composed)?.path).toBe(decomposed)
+
+  // "\u00c5", "A\u030a" and the Angstrom sign "\u212b" are distinct names with one NFC form.
+  const ringed = "\u00c5.md"
+  const ringedDecomposed = "A\u030a.md"
+  const angstrom = "\u212b.md"
+  // Two NFC-equal candidates are ambiguous, so nothing is guessed.
+  expect(model.matchSections([ringed], [{ path: ringedDecomposed }, { path: angstrom }]).size).toBe(0)
+  // Two unmatched changes competing for one section are ambiguous too.
+  expect(model.matchSections([ringedDecomposed, angstrom], [{ path: ringed }]).size).toBe(0)
+  // An exact match claims its section before any fallback is considered.
+  const claimed = model.matchSections([ringed, angstrom], [{ path: ringed }, { path: ringedDecomposed }])
+  expect(claimed.get(ringed)?.path).toBe(ringed)
+  expect(claimed.get(angstrom)?.path).toBe(ringedDecomposed)
+})
+
+test("splitPatch keeps composed and decomposed names from real Git as distinct sections", async () => {
+  const { mkdtemp, writeFile, readdir, rm } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const path = await import("node:path")
+  const root = await mkdtemp(path.join(tmpdir(), "dax-web-nfc-"))
+  try {
+    git(root, "init", "--quiet")
+    await writeFile(path.join(root, composed), "composed\n")
+    await writeFile(path.join(root, decomposed), "decomposed\n")
+    // Normalization-insensitive file systems (macOS by default) store one file.
+    if ((await readdir(root)).filter((name) => name.endsWith(".md")).length !== 2) return
+    git(root, "add", "-A")
+    git(root, "commit", "--quiet", "-m", "base")
+    await writeFile(path.join(root, composed), "composed changed\n")
+    await writeFile(path.join(root, decomposed), "decomposed changed\n")
+    git(root, "add", "-A")
+    for (const quotePath of ["true", "false"]) {
+      const { files } = model.splitPatch(git(root, "-c", `core.quotePath=${quotePath}`, "diff", "--cached"))
+      const paths = files.map((file: { path: string }) => file.path)
+      expect(paths.toSorted()).toEqual([composed, decomposed].toSorted())
+      const matches = model.matchSections([composed, decomposed], files)
+      expect(matches.get(composed)?.path).toBe(composed)
+      expect(matches.get(decomposed)?.path).toBe(decomposed)
+      expect(matches.get(composed)?.body.at(-1).text).toBe("+composed changed")
+      expect(matches.get(decomposed)?.body.at(-1).text).toBe("+decomposed changed")
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("splitPatch states binary and mode-only changes from real Git patches", async () => {
+  const { mkdtemp, writeFile, chmod, rm } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const path = await import("node:path")
+  const root = await mkdtemp(path.join(tmpdir(), "dax-web-binary-"))
+  try {
+    const modes = process.platform !== "win32"
+    git(root, "init", "--quiet")
+    await writeFile(path.join(root, "data.bin"), new Uint8Array([0, 1, 2, 3]))
+    await writeFile(path.join(root, "gone.bin"), new Uint8Array([0, 9, 9]))
+    await writeFile(path.join(root, "run.sh"), "echo hi\n")
+    git(root, "add", "-A")
+    git(root, "commit", "--quiet", "-m", "base")
+    await writeFile(path.join(root, "data.bin"), new Uint8Array([0, 7, 7, 7, 7]))
+    await writeFile(path.join(root, "new.bin"), new Uint8Array([0, 5]))
+    git(root, "rm", "--quiet", "gone.bin")
+    if (modes) await chmod(path.join(root, "run.sh"), 0o755)
+    git(root, "add", "-A")
+
+    for (const [patch, data] of [
+      [git(root, "diff", "--cached", "--binary"), "The saved patch includes the binary data."],
+      [git(root, "diff", "--cached"), "The saved patch records the change without the binary data."],
+    ]) {
+      expect(patch).toContain(data.includes("includes") ? "GIT binary patch" : "Binary files")
+      const files = new Map(model.splitPatch(patch).files.map((file: { path: string }) => [file.path, file]))
+      expect(files.get("data.bin")).toMatchObject({
+        binary: true,
+        status: "modified",
+        body: [{ kind: "meta", text: `Binary content changed. ${data}` }],
+      })
+      expect(files.get("new.bin")).toMatchObject({
+        binary: true,
+        status: "added",
+        body: [{ kind: "meta", text: `Binary file added. ${data}` }],
+      })
+      expect(files.get("gone.bin")).toMatchObject({
+        binary: true,
+        status: "deleted",
+        body: [{ kind: "meta", text: `Binary file deleted. ${data}` }],
+      })
+      if (modes) {
+        expect(files.get("run.sh")).toMatchObject({
+          binary: false,
+          body: [{ kind: "meta", text: "Mode changed from 100644 to 100755" }],
+        })
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test("createLatest lets only the most recent request finish rendering", () => {

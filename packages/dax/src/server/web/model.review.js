@@ -195,9 +195,39 @@ function strip(name, prefix) {
   return name.startsWith(prefix) ? name.slice(prefix.length) : name
 }
 
-/** Normalizes a path for matching the recorded change list to patch sections. */
-export function pathKey(path) {
-  return String(path).normalize("NFC")
+/**
+ * Pairs each recorded changed path with its patch section. Paths are matched
+ * exactly: composed and decomposed names are different files on Linux. When a
+ * path has no exact section, an NFC-equal section is used only if exactly one
+ * unmatched path and exactly one unclaimed section share that form, which
+ * covers a change list and a patch recorded on file systems that normalize
+ * names differently.
+ * @param {string[]} changes
+ * @param {{ path: string }[]} sections
+ */
+export function matchSections(changes, sections) {
+  const exact = new Map(sections.map((section) => [section.path, section]))
+  const matches = new Map()
+  const claimed = new Set()
+  for (const change of changes) {
+    const section = exact.get(change)
+    if (!section) continue
+    matches.set(change, section)
+    claimed.add(section)
+  }
+  const pending = new Map()
+  for (const change of changes) {
+    if (matches.has(change)) continue
+    const key = change.normalize("NFC")
+    pending.set(key, [...(pending.get(key) ?? []), change])
+  }
+  for (const [key, waiting] of pending) {
+    const candidates = sections.filter((section) => !claimed.has(section) && section.path.normalize("NFC") === key)
+    if (waiting.length !== 1 || candidates.length !== 1) continue
+    matches.set(waiting[0], candidates[0])
+    claimed.add(candidates[0])
+  }
+  return matches
 }
 
 /** Splits a unified patch into per-file sections with line statistics. */
@@ -212,6 +242,9 @@ export function splitPatch(patch, limit = 250_000) {
     let oldPath = fromHeader?.old
     let newPath = fromHeader?.new
     let status = "modified"
+    let binary
+    let oldMode
+    let newMode
     let added = 0
     let removed = 0
     let inHunk = false
@@ -219,6 +252,8 @@ export function splitPatch(patch, limit = 250_000) {
     let oldLine = 0
     let newLine = 0
     for (const line of isGit ? lines.slice(1) : lines) {
+      // A Git binary patch is base85 data to the end of the section.
+      if (binary === "data") break
       if (line.startsWith("@@")) {
         inHunk = true
         const numbers = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line)
@@ -232,6 +267,10 @@ export function splitPatch(patch, limit = 250_000) {
       if (!inHunk) {
         if (line.startsWith("new file mode")) status = "added"
         else if (line.startsWith("deleted file mode")) status = "deleted"
+        else if (line.startsWith("old mode ")) oldMode = line.slice(9).trim()
+        else if (line.startsWith("new mode ")) newMode = line.slice(9).trim()
+        else if (isGit && line === "GIT binary patch") binary = "data"
+        else if (isGit && /^Binary files .* differ$/.test(line)) binary = "summary"
         else if (line.startsWith("rename from ")) {
           status = "renamed"
           oldPath = patchPath(line.slice(12), "") ?? oldPath
@@ -246,8 +285,6 @@ export function splitPatch(patch, limit = 250_000) {
         } else if (line.startsWith("+++ ")) {
           const path = patchPath(line.slice(4), "b/")
           if (path !== null) newPath = path
-        } else if (isGit && line.startsWith("Binary files ")) {
-          body.push({ kind: "meta", text: line })
         }
         if (!isGit) body.push({ kind: "meta", text: line })
         continue
@@ -267,13 +304,23 @@ export function splitPatch(patch, limit = 250_000) {
     while (body.length && body.at(-1).kind === "" && body.at(-1).text === "") body.pop()
     const path = (status === "deleted" ? oldPath : newPath) ?? oldPath ?? newPath ?? "Patch"
     const previousPath = oldPath && newPath && oldPath !== newPath ? oldPath : undefined
-    // Renames, copies, and mode changes can carry no hunks; say what changed.
-    if (body.length === 0 && previousPath) {
-      body.push({ kind: "meta", text: `${status === "copied" ? "Copied" : "Renamed"} from ${previousPath}` })
-    } else if (body.length === 0 && isGit) {
-      body.push({ kind: "meta", text: "No content changes." })
+    // Binary changes, renames, copies, and mode changes may carry no hunks;
+    // state what changed rather than showing an empty diff.
+    const notes = []
+    if (binary) {
+      const change = { added: "Binary file added", deleted: "Binary file deleted" }[status] ?? "Binary content changed"
+      const data =
+        binary === "data"
+          ? "The saved patch includes the binary data."
+          : "The saved patch records the change without the binary data."
+      notes.push(`${change}. ${data}`)
     }
-    return { path, previousPath, status, added, removed, body }
+    if (previousPath && body.length === 0)
+      notes.push(`${status === "copied" ? "Copied" : "Renamed"} from ${previousPath}`)
+    if (oldMode && newMode) notes.push(`Mode changed from ${oldMode} to ${newMode}`)
+    if (notes.length === 0 && body.length === 0 && isGit) notes.push("No content changes.")
+    body.unshift(...notes.map((text) => ({ kind: "meta", text })))
+    return { path, previousPath, status, binary: Boolean(binary), added, removed, body }
   })
   return { files, truncated: preview.length < patch.length }
 }

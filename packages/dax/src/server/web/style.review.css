@@ -1134,6 +1134,9 @@ button.file-row:hover {
 .diff-stat .del {
   color: var(--bad);
 }
+.diff-stat.binary {
+  color: var(--text-2);
+}
 
 .patch-file {
   border: 1px solid var(--line);
@@ -1247,7 +1250,11 @@ button.file-row:hover {
   color: var(--text-3);
 }
 .line.meta {
+  width: auto;
+  grid-template-columns: 38px 38px minmax(0, 1fr);
   color: var(--text-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .check {

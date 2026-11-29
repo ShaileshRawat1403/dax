@@ -9,7 +9,7 @@ import {
   formatWhen,
   matchesFilter,
   milestones,
-  pathKey,
+  matchSections,
   plural,
   runSummary,
   splitPatch,
@@ -193,7 +193,7 @@ function renderPatch(run) {
 
   const { files: sections, truncated } = splitPatch(run.patch)
   if (reviewedRunId !== run.runId) openFiles = new Map()
-  const stats = new Map(sections.map((section) => [pathKey(section.path), section]))
+  const matches = matchSections(run.changes, sections)
 
   if (run.changes.length) {
     const list = node("ul", undefined, "file-list")
@@ -201,12 +201,12 @@ function renderPatch(run) {
     for (const file of run.changes) {
       const item = node("li")
       const path = visiblePath(file)
-      const section = stats.get(pathKey(file))
+      const section = matches.get(file)
       const row = node(section ? "button" : "div", undefined, "file-row")
       if (section) {
         row.type = "button"
-        row.dataset.focusKey = `file:${pathKey(file)}`
-        row.addEventListener("click", () => revealFile(file))
+        row.dataset.focusKey = `file:${file}`
+        row.addEventListener("click", () => revealFile(section.path))
       }
       const slash = path.lastIndexOf("/")
       const name = node("span", undefined, "file-path")
@@ -244,9 +244,9 @@ function renderPatch(run) {
 
   for (const [index, section] of sections.entries()) {
     const block = node("details", undefined, "patch-file")
-    block.dataset.path = pathKey(section.path)
+    block.dataset.path = section.path
     const summary = node("summary")
-    summary.dataset.focusKey = `diff:${pathKey(section.path)}`
+    summary.dataset.focusKey = `diff:${section.path}`
     summary.append(icon("chevron", "icon chevron"))
     const title = node("span", visiblePath(section.path), "patch-path")
     title.title = section.previousPath ? `${section.previousPath} → ${section.path}` : section.path
@@ -258,7 +258,7 @@ function renderPatch(run) {
     code.tabIndex = 0
     code.setAttribute("aria-label", `Diff for ${section.path}`)
     function populate() {
-      openFiles.set(pathKey(section.path), block.open)
+      openFiles.set(section.path, block.open)
       if (!block.open || code.hasChildNodes()) return
       const fragment = document.createDocumentFragment()
       for (const line of section.body) {
@@ -270,7 +270,7 @@ function renderPatch(run) {
       code.append(fragment)
     }
     block.append(code)
-    block.open = openFiles.get(pathKey(section.path)) ?? index === 0
+    block.open = openFiles.get(section.path) ?? index === 0
     populate()
     block.addEventListener("toggle", populate)
     patch.append(block)
@@ -281,6 +281,7 @@ function renderPatch(run) {
 }
 
 function diffStat(section) {
+  if (section.binary) return node("span", "Binary", "diff-stat binary")
   const stat = node("span", undefined, "diff-stat")
   stat.setAttribute("aria-label", `${section.added} added, ${section.removed} removed`)
   stat.append(node("span", `+${section.added}`, "add"), node("span", `−${section.removed}`, "del"))
@@ -288,8 +289,7 @@ function diffStat(section) {
 }
 
 function revealFile(path) {
-  const key = pathKey(path)
-  const block = [...byId("patch").querySelectorAll(".patch-file")].find((element) => element.dataset.path === key)
+  const block = [...byId("patch").querySelectorAll(".patch-file")].find((element) => element.dataset.path === path)
   if (!block) return
   block.open = true
   block.scrollIntoView({
