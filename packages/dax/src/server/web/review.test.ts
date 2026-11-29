@@ -133,8 +133,20 @@ test("web review reads a project's durable worker review and serves the browser 
     const page = await read("/review")
     expect(page.status).toBe(200)
     expect(page.headers.get("content-security-policy")).toContain("script-src 'self'")
-    expect(await page.text()).toContain("New task")
+    const html = await page.text()
+    expect(html).toContain("New task")
+    for (const id of [
+      'id="quick-intent"',
+      'id="pane-switch"',
+      'id="review-divider"',
+      'id="milestones"',
+      'id="task-dialog"',
+    ])
+      expect(html).toContain(id)
     expect((await read("/review/review.js")).headers.get("content-type")).toContain("text/javascript")
+    const model = await read("/review/model.js")
+    expect(model.headers.get("content-type")).toContain("text/javascript")
+    expect(await model.text()).toContain("export function milestones")
     expect((await read("/review/review.css")).headers.get("content-type")).toContain("text/css")
 
     const list = await (await read("/review/runs")).json()

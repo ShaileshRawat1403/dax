@@ -129,9 +129,11 @@ graph TB
 
 ### Local DAX workspace
 
-Run `dax web` from a Git project to see its worker runs and pending reviews. At desktop widths, the workspace shows run history, task activity, and review side by side. In a narrow window, use **Runs** to open history and **Task** or **Review** to switch views. The review panel shows the saved patch, check output, and the CLI command for a pending approval.
+Run `dax web` from a Git project to see its worker runs and pending reviews. At desktop widths, the workspace shows run history, the selected task, and its review side by side; drag the divider or focus it and use the arrow keys to resize the review panel. In a narrow window, such as a 520-pixel side panel, use the history button to open runs and **Task** or **Review** to switch views. Press Ctrl+K (⌘K on macOS) to search runs.
 
-To start a task from the browser, configure `DAX_SERVER_PASSWORD` before launching `dax web`. Choose an installed worker, describe the task, and enter the permitted repository paths and verification commands. DAX opens the run in the workspace so you can follow it through review.
+Each run opens with a status summary and a short list of milestones: task created, worker, checks, review, and outcome. Expand **All events** for the full timestamped log. The review panel shows changed files with line counts, the saved patch, check output, and the approval request. The browser cannot approve or deny a patch: copy the `dax approvals` command it shows and decide in the DAX CLI.
+
+To start a task from the browser, configure `DAX_SERVER_PASSWORD` before launching `dax web`. Without it the workspace is read-only and says so under the composer. Describe the task in the composer, choose an installed worker, and press Enter to set the permitted repository paths and verification commands. DAX opens the run in the workspace so you can follow it through review.
 
 ### Approval Flow in Soothsayer
 

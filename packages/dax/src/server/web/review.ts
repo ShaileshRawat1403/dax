@@ -10,7 +10,10 @@ import { Storage } from "@/storage/storage"
 import { RunGateway } from "../run-gateway"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
+// @ts-expect-error TypeScript reads these ES modules' exports; Bun's text loader supplies the default string.
 import client from "./client.review.js" with { type: "text" }
+// @ts-expect-error See above.
+import model from "./model.review.js" with { type: "text" }
 
 // Bun honors the text import attribute at runtime. TypeScript resolves the
 // file extensions as HTML or JavaScript modules regardless of that attribute.
@@ -45,6 +48,7 @@ export function WebReviewRoutes() {
     .get("/", (c) => c.html(embeddedText(page)))
     .get("/review.css", (c) => c.body(styles, 200, { "Content-Type": "text/css; charset=utf-8" }))
     .get("/review.js", (c) => c.body(embeddedText(client), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
+    .get("/model.js", (c) => c.body(embeddedText(model), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/project", async (c) =>
       c.json({
         repository: Instance.worktree,
