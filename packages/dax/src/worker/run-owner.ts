@@ -7,7 +7,7 @@
  * another process is not mistaken for the run's own.
  */
 import os from "os"
-import { readFileSync } from "fs"
+import { readFileSync, readlinkSync } from "fs"
 import { z } from "zod"
 import { Instance } from "@/project/instance"
 import { Storage } from "@/storage/storage"
@@ -18,6 +18,7 @@ export const RunOwnerSchema = z
     host: z.string(),
     boot: z.string().nullable(),
     start: z.string().nullable(),
+    pidNamespace: z.string().nullable().optional(),
   })
   .strict()
 export type RunOwner = z.infer<typeof RunOwnerSchema>
@@ -25,6 +26,23 @@ export type RunOwner = z.infer<typeof RunOwnerSchema>
 export type OwnerLiveness = { state: "live" | "gone" | "unknown"; detail: string }
 
 const ownerKey = (runId: string) => ["worker_run_owner", Instance.project.id, runId]
+
+function probe(command: string, ...args: string[]): string | null {
+  try {
+    const result = Bun.spawnSync([command, ...args], { stdout: "pipe", stderr: "ignore" })
+    return result.exitCode === 0 ? result.stdout.toString().trim() || null : null
+  } catch {
+    return null
+  }
+}
+
+function linuxPidNamespace(): string | null {
+  try {
+    return readlinkSync("/proc/self/ns/pid")
+  } catch {
+    return null
+  }
+}
 
 /** This machine's boot, so a record from before a restart is known to be dead. */
 export function currentBoot(): string | null {
@@ -36,8 +54,7 @@ export function currentBoot(): string | null {
     }
   }
   if (process.platform === "darwin") {
-    const result = Bun.spawnSync(["sysctl", "-n", "kern.boottime"], { stdout: "pipe", stderr: "ignore" })
-    return result.exitCode === 0 ? result.stdout.toString().trim() || null : null
+    return probe("/usr/sbin/sysctl", "-n", "kern.boottime")
   }
   return null
 }
@@ -60,10 +77,8 @@ export function processStart(pid: number): string | null {
     }
   }
   if (process.platform === "darwin") {
-    const state = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" })
-    if (state.exitCode === 0 && state.stdout.toString().trim().startsWith("Z")) return "zombie"
-    const result = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" })
-    return result.exitCode === 0 ? result.stdout.toString().trim() || null : null
+    if (probe("/bin/ps", "-o", "stat=", "-p", String(pid))?.startsWith("Z")) return "zombie"
+    return probe("/bin/ps", "-o", "lstart=", "-p", String(pid))
   }
   return null
 }
@@ -75,6 +90,7 @@ export async function recordRunOwner(runId: string): Promise<void> {
     host: os.hostname(),
     boot: currentBoot(),
     start: processStart(process.pid),
+    ...(process.platform === "linux" ? { pidNamespace: linuxPidNamespace() } : {}),
   }
   await Storage.write(ownerKey(runId), owner)
 }
@@ -101,6 +117,12 @@ export function ownerLiveness(owner: RunOwner): OwnerLiveness {
     return { state: "unknown", detail: `${who} ran on another machine (${owner.host})` }
   }
   const boot = currentBoot()
+  if (process.platform === "linux") {
+    const namespace = linuxPidNamespace()
+    if (!boot || boot !== owner.boot || !namespace || namespace !== owner.pidNamespace) {
+      return { state: "unknown", detail: `DAX cannot confirm the PID namespace for ${who}` }
+    }
+  }
   if (owner.boot && boot && owner.boot !== boot) {
     return { state: "gone", detail: `this machine has restarted since ${who} started` }
   }
