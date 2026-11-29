@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test"
 import * as model from "./model.review.js"
 
+test("the visit briefing counts only distinct updated runs with operator outcomes", () => {
+  const runs = [
+    { runId: "review", status: "waiting_approval", updatedAt: "2026-11-29T10:00:01Z" },
+    { runId: "review", status: "waiting_approval", updatedAt: "2026-11-29T10:00:01Z" },
+    { runId: "old", status: "completed", updatedAt: "2026-11-29T09:00:00Z" },
+    { runId: "new", status: "failed", updatedAt: "2026-11-29T10:10:00Z" },
+    { runId: "active", status: "running", updatedAt: "2026-11-29T10:12:00Z" },
+  ]
+  expect(model.visitBriefing(runs, undefined)).toEqual([])
+  expect(model.visitBriefing(runs, Date.parse("2026-11-29T10:00:00Z"))).toEqual(["1 ready for review", "1 failed"])
+})
+
 const patch = [
   "diff --git a/src/retry.ts b/src/retry.ts",
   "index 1111111..2222222 100644",

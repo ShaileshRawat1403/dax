@@ -20,6 +20,7 @@ import {
   statusLabel,
   statusTone,
   taskTemplates,
+  visitBriefing,
   visiblePath,
 } from "/review/model.js"
 
@@ -34,6 +35,8 @@ let route = readRoute()
 let downloadUrl
 let project
 let projectLoaded = false
+let visitRepository
+let previousVisit
 let runFilter = "all"
 let titleBase = "Workspace · DAX"
 let pendingCount = 0
@@ -167,7 +170,9 @@ function renderQueue() {
       const meta = node("span", undefined, "run-sub")
       const dot = node("span", undefined, "status-dot")
       dot.setAttribute("aria-hidden", "true")
-      meta.append(dot, node("span", statusLabel(item.status), "status-label"), when(item.updatedAt))
+      const label =
+        item.status === "running" ? item.currentStep?.title || statusLabel(item.status) : statusLabel(item.status)
+      meta.append(dot, node("span", label, "status-label"), when(item.updatedAt))
       link.append(name, meta)
       group.append(link)
     }
@@ -234,6 +239,13 @@ function syncRailCurrent() {
 
 /** Suggestion cards under the start greeting: the runs that are waiting on the reader. */
 function renderHome() {
+  const briefing = byId("visit-briefing")
+  const counts = visitBriefing(
+    queueGroups.flatMap(([, runs]) => runs),
+    previousVisit,
+  )
+  briefing.hidden = !counts.length
+  briefing.textContent = counts.length ? `Since your last visit · ${counts.join(" · ")}` : ""
   const cards = byId("home-cards")
   cards.replaceChildren()
   const waiting = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
@@ -502,6 +514,15 @@ function renderApprovals(run) {
     head.append(node("h3", approval.title || "Patch approval"), badge(approval.status))
     card.append(head)
     if (approval.reason) card.append(node("p", approval.reason, "hint"))
+    if (approval.risk && approval.risk !== "unknown") {
+      card.append(node("p", `Risk · ${approval.risk}`, "hint"))
+    }
+    if (approval.decidedAt || approval.decidedBy) {
+      const decision = node("p", "Decided", "hint")
+      if (approval.decidedBy) decision.append(` by ${approval.decidedBy}`)
+      if (approval.decidedAt) decision.append(" · ", when(approval.decidedAt))
+      card.append(decision)
+    }
     if (approval.expectedConsequence) {
       const consequence = node("p", undefined, "consequence")
       consequence.append(node("span", "If approved: ", "consequence-label"), approval.expectedConsequence)
@@ -685,6 +706,33 @@ function setMode(mode) {
   syncRailCurrent()
 }
 
+function renderSafeguards(safeguards) {
+  const panel = byId("run-safeguards")
+  const list = byId("safeguard-values")
+  panel.hidden = !safeguards
+  list.replaceChildren()
+  if (!safeguards) return
+  const add = (label, value) => list.append(node("dt", label), node("dd", value))
+  const addList = (label, records) => {
+    if (!records?.values.length) return
+    const extra = records.omittedCount ? ` · ${records.omittedCount} more` : ""
+    add(label, records.values.join(", ") + extra)
+  }
+  addList("Allowed paths", safeguards.allowedPaths)
+  addList("Excluded paths", safeguards.forbiddenPaths)
+  addList("Required checks", safeguards.checks)
+  if (safeguards.risk) add("Risk", safeguards.risk)
+  if (safeguards.timeoutMs > 0) add("Time limit", formatDuration(safeguards.timeoutMs))
+  const network = safeguards.network
+  if (network) {
+    const mode = network.mode === "none" ? "Blocked" : network.mode === "full" ? "Available" : network.mode
+    add("Worker network", network.enforcement ? `${mode} · ${network.enforcement.replaceAll("_", " ")}` : mode)
+    addList("Recorded allowed hosts", network.hosts)
+  } else {
+    add("Worker network", "No sandbox evidence recorded")
+  }
+}
+
 function renderRun(run) {
   const runChanged = selectedRun?.runId !== run.runId
   const previousStatus = runChanged ? undefined : selectedRun?.status
@@ -716,6 +764,7 @@ function renderRun(run) {
     byId("intent-toggle").setAttribute("aria-expanded", "false")
     eventLogOpen = false
     openChecks.clear()
+    byId("run-safeguards").open = false
   }
   setTitle(`${run.intent?.slice(0, 60) || "Worker run"} · DAX`)
   const repository = byId("repository")
@@ -731,6 +780,8 @@ function renderRun(run) {
   created.title = createdAt.title
   created.dateTime = run.createdAt
   renderRunState(run)
+  if (run.currentStep) byId("run-state").append(node("p", run.currentStep, "current-step"))
+  renderSafeguards(run.safeguards)
   renderActivity(run)
 
   const checks = checkSummary(run.verification)
@@ -1017,6 +1068,21 @@ async function loadProject() {
   const starterProject = byId("starter-project")
   starterProject.textContent = name || "This project"
   starterProject.parentElement.title = project?.repository ?? "Repository"
+  if (project?.repository && visitRepository !== project.repository) {
+    visitRepository = project.repository
+    previousVisit = undefined
+    try {
+      const key = `dax-last-visit:${visitRepository}`
+      const value = globalThis.localStorage.getItem(key)
+      const timestamp = value === null ? NaN : Number(value)
+      const now = Date.now()
+      if (timestamp > 0 && timestamp < now) previousVisit = timestamp
+      globalThis.localStorage.setItem(key, String(now))
+    } catch {
+      // A visit summary is optional when browser storage is unavailable.
+    }
+    renderHome()
+  }
   if (conversation.dataset.mode === "project") renderProject()
 }
 

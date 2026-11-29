@@ -146,6 +146,8 @@ test("web review reads a project's durable worker review and serves the browser 
       'id="palette"',
       'id="templates"',
       'id="project-page"',
+      'id="visit-briefing"',
+      'id="run-safeguards"',
     ])
       expect(html).toContain(id)
     expect((await read("/review/review.js")).headers.get("content-type")).toContain("text/javascript")
@@ -172,7 +174,19 @@ test("web review reads a project's durable worker review and serves the browser 
         expect.objectContaining({ eventType: "approval_requested" }),
       ]),
       verification: { checks: [{ status: "passed", command: "bun test" }] },
-      approvals: [{ status: "pending", expectedConsequence: "The reviewed patch becomes an approved artifact." }],
+      safeguards: {
+        risk: expect.any(String),
+        timeoutMs: expect.any(Number),
+        allowedPaths: { values: expect.any(Array) },
+        network: null,
+      },
+      approvals: [
+        {
+          status: "pending",
+          risk: expect.any(String),
+          expectedConsequence: "The reviewed patch becomes an approved artifact.",
+        },
+      ],
     })
 
     const secret = spyOn(Secrets, "getSecrets").mockResolvedValue({ serverPassword: undefined } as never)

@@ -1390,6 +1390,21 @@ export namespace RunGateway {
         intent: projection.invocationIntent.intent,
         repository: projection.invocationIntent.repoPath,
         createdAt: projection.contract.createdAt,
+        currentStep: state.status === "running" ? state.steps.find((step) => step.stepId === state.currentStepId)?.title.slice(0, 160) : undefined,
+        safeguards: {
+          risk: projection.contract.riskLevel,
+          timeoutMs: projection.contract.timeoutMs,
+          allowedPaths: projection.contract.limits.scope.targetFiles,
+          forbiddenPaths: projection.contract.limits.scope.avoidAreas,
+          checks: projection.contract.limits.postconditions.validationCommands,
+          network: projection.workerEvidence.sandbox
+            ? {
+                mode: projection.workerEvidence.sandbox.network,
+                enforcement: projection.workerEvidence.sandbox.egressEnforcement,
+                hosts: projection.workerEvidence.sandbox.egressAllowHosts,
+              }
+            : null,
+        },
         changes: projection.mutationEvidence.changedPaths,
         changeCount: projection.mutationEvidence.changedPathCount,
         patch: state.draft?.type === "patch" ? state.draft.content : null,
@@ -1400,7 +1415,9 @@ export namespace RunGateway {
         },
         approvals: projection.approvals
           .filter((approval) => approval.type === "patch_apply")
-          .map(({ status, title, reason, expectedConsequence }) => ({ status, title, reason, expectedConsequence })),
+          .map(({ status, title, reason, expectedConsequence, risk, decidedAt, decidedBy }) => ({
+            status, title, reason, expectedConsequence, risk, decidedAt, decidedBy,
+          })),
         error: state.error ? { code: state.error.code, message: state.error.message } : null,
       }
     })

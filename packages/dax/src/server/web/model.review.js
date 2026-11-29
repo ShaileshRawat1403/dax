@@ -544,6 +544,25 @@ export function runSummary(run) {
   }
 }
 
+/** Counts the latest visible state of each run updated since the previous visit. */
+export function visitBriefing(runs, previousVisit) {
+  const counts = { waiting_approval: 0, failed: 0, completed: 0 }
+  if (!Number.isFinite(previousVisit)) return []
+  const seen = new Set()
+  for (const run of runs) {
+    if (seen.has(run.runId) || !Object.hasOwn(counts, run.status)) continue
+    const updatedAt = typeof run.updatedAt === "number" ? run.updatedAt : Date.parse(run.updatedAt)
+    if (!(updatedAt > previousVisit)) continue
+    seen.add(run.runId)
+    counts[run.status]++
+  }
+  return [
+    counts.waiting_approval ? `${counts.waiting_approval} ready for review` : "",
+    counts.failed ? `${counts.failed} failed` : "",
+    counts.completed ? `${counts.completed} finished` : "",
+  ].filter(Boolean)
+}
+
 export function matchesFilter(item, filter) {
   if (!filter) return true
   const haystack = `${item.title ?? ""} ${item.runId} ${statusLabel(item.status)}`.toLowerCase()

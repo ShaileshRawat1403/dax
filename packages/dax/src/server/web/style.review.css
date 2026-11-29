@@ -19,11 +19,11 @@
   --text: #ececec;
   --text-2: #b9b9b9;
   --text-3: #9e9e9e;
-  --accent: #2b6ae6;
-  --accent-hover: #2560d8;
+  --accent: #495bd4;
+  --accent-hover: #394cc6;
   --on-accent: #ffffff;
-  --accent-soft: rgb(59 124 255 / 0.18);
-  --accent-text: #8db3ff;
+  --accent-soft: rgb(113 130 242 / 0.18);
+  --accent-text: #a9b6ff;
   --good: #8fcaa3;
   --good-soft: rgb(143 202 163 / 0.12);
   --bad: #f09e94;
@@ -69,11 +69,11 @@
   --text: #1a1a1a;
   --text-2: #555555;
   --text-3: #6b6b6b;
-  --accent: #2563eb;
-  --accent-hover: #1d4fd0;
+  --accent: #414fc4;
+  --accent-hover: #3444ab;
   --on-accent: #ffffff;
-  --accent-soft: rgb(37 99 235 / 0.1);
-  --accent-text: #1d4fd0;
+  --accent-soft: rgb(65 79 196 / 0.1);
+  --accent-text: #3846b0;
   --good: #2c6847;
   --good-soft: #e3efe7;
   --bad: #a1372b;
@@ -2691,4 +2691,43 @@ button.tray-chip[aria-expanded="true"] {
   .tabs button[aria-pressed="true"] {
     border: 1px solid CanvasText;
   }
+}
+.visit-briefing {
+  margin: 12px 0 0;
+  color: var(--accent-text);
+  font-size: 13px;
+  text-align: center;
+}
+
+.run-safeguards {
+  margin-block: 10px;
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.run-safeguards summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.run-safeguards dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 12px;
+  margin: 10px 0 0;
+}
+
+.run-safeguards dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.current-step {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 13px;
+  color: var(--accent-text);
 }
