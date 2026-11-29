@@ -3528,3 +3528,83 @@ button.tray-chip[aria-expanded="true"] {
     border: 1px solid CanvasText;
   }
 }
+
+/* ---------- Governance: run phases ---------- */
+.gov-phases {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.gov-run-state {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.gov-run-state strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.gov-phase-list {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gov-phase {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.gov-phase-mark {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-strong);
+}
+.gov-phase[data-state="done"] {
+  color: var(--text-2);
+}
+.gov-phase[data-state="done"] .gov-phase-mark {
+  background: var(--good);
+}
+.gov-phase[data-state="current"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.gov-phase[data-state="current"] .gov-phase-mark {
+  background: var(--accent);
+}
+.gov-phase[data-state="failed"] {
+  color: var(--bad);
+}
+.gov-phase[data-state="failed"] .gov-phase-mark {
+  background: var(--bad);
+}
+@media (max-width: 759px) {
+  /* Five labels do not fit a phone; keep the current one visible, the rest for screen readers. */
+  .gov-phase:not([aria-current="step"]) .gov-phase-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .gov-phase[aria-current="step"] .gov-phase-name {
+    white-space: nowrap;
+  }
+}
+@media (forced-colors: active) {
+  .gov-phase-mark {
+    border: 1px solid CanvasText;
+  }
+  .gov-phase[aria-current="step"] {
+    text-decoration: underline;
+  }
+}

@@ -208,6 +208,7 @@ test("web review reads a project's durable worker review and serves the browser 
         network: null,
         sandbox: null,
       },
+      completion: { proof: null, integrityWarning: null },
       approvals: [
         {
           approvalId: "apr_review",

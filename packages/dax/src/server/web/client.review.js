@@ -30,6 +30,7 @@ import {
   decisionBrief,
   decisionNotice,
   isReviewEvent,
+  runPhases,
   safeguardItems,
   waitingRefreshDelay,
 } from "/review/governance.js"
@@ -617,6 +618,38 @@ function showView(view) {
 
 /* ---------- Task pane ---------- */
 
+/** The five run phases and the run state in plain words, inside the run state card. */
+function renderPhaseRail(run) {
+  const { state, phases, current } = runPhases(run)
+  const wrap = node("div", undefined, "gov-phases")
+  const caption = node("p", undefined, "gov-run-state")
+  caption.append(node("span", "Run state: ", "gov-run-state-label"), node("strong", state))
+  const list = node("ol", undefined, "gov-phase-list")
+  list.setAttribute("aria-label", "Run phases")
+  const words = {
+    done: "done",
+    current: "in progress",
+    failed: "stopped here",
+    upcoming: "not started",
+    skipped: "not reached",
+  }
+  for (const phase of phases) {
+    const item = node("li", undefined, "gov-phase")
+    item.dataset.state = phase.state
+    if (phase.name === current) item.setAttribute("aria-current", "step")
+    const mark = node("span", undefined, "gov-phase-mark")
+    mark.setAttribute("aria-hidden", "true")
+    item.append(
+      mark,
+      node("span", phase.label, "gov-phase-name"),
+      node("span", `, ${words[phase.state]}`, "visually-hidden"),
+    )
+    list.append(item)
+  }
+  wrap.append(caption, list)
+  byId("run-state").append(wrap)
+}
+
 /** Labelled CLI commands for a decision. The browser only copies them. */
 function briefCommands(brief, key) {
   const blocks = []
@@ -1033,6 +1066,7 @@ function renderRun(run) {
   created.title = createdAt.title
   created.dateTime = run.createdAt
   renderRunState(run)
+  renderPhaseRail(run)
   renderDecisionBrief(run)
   renderSafeguards(run.safeguards)
   renderActivity(run)

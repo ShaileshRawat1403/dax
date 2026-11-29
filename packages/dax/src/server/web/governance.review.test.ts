@@ -234,3 +234,71 @@ test("withheld trust shows counts always and names only when the server sends th
     { label: "Project trust", value: "Nothing to trust", command: undefined },
   ])
 })
+
+const phaseStates = (value: ReturnType<typeof governance.runPhases>) =>
+  Object.fromEntries(value.phases.map((phase) => [phase.name, phase.state]))
+const at = (eventType: string) => ({ eventType, occurredAt: "2026-11-29T10:00:00Z" })
+
+test("run state reads in plain words, and completion says whether it is proven", () => {
+  expect(governance.runStateLabel({ status: "queued" })).toBe("Queued, waiting for a worker")
+  expect(governance.runStateLabel(run())).toBe("Waiting for your decision")
+  expect(governance.runStateLabel({ status: "completed", completion: { proof: "pass", integrityWarning: null } })).toBe(
+    "Completed, proven",
+  )
+  expect(governance.runStateLabel({ status: "completed", completion: { proof: null, integrityWarning: null } })).toBe(
+    "Completed, proof unavailable",
+  )
+  expect(
+    governance.runStateLabel({
+      status: "completed",
+      completion: { proof: "pass", integrityWarning: "completed_with_failing_generic_completion_proof" },
+    }),
+  ).toBe("Completed, proof unavailable")
+})
+
+test("phases follow the run from understanding to complete", () => {
+  expect(phaseStates(governance.runPhases({ status: "created", activity: [] }))).toEqual({
+    understanding: "current",
+    planning: "upcoming",
+    executing: "upcoming",
+    verifying: "upcoming",
+    complete: "upcoming",
+  })
+  expect(governance.runPhases({ status: "queued", activity: [at("execution_queued")] }).current).toBe("planning")
+  const running = governance.runPhases({ status: "running", activity: [at("execution_started")] })
+  expect(running.current).toBe("executing")
+  expect(running.state).toBe("Running")
+  const waiting = governance.runPhases({ ...run(), activity: [at("execution_started"), at("approval_requested")] })
+  expect(phaseStates(waiting)).toMatchObject({ executing: "done", verifying: "current", complete: "upcoming" })
+  const done = governance.runPhases({
+    status: "completed",
+    activity: [at("execution_started"), at("verification_recorded")],
+    completion: { proof: "pass", integrityWarning: null },
+  })
+  expect(phaseStates(done)).toEqual({
+    understanding: "done",
+    planning: "done",
+    executing: "done",
+    verifying: "done",
+    complete: "done",
+  })
+  expect(done.current).toBe("complete")
+})
+
+test("a failed or denied run shows where it stopped", () => {
+  const failedChecks = governance.runPhases({
+    status: "failed",
+    activity: [at("execution_started"), at("verification_recorded")],
+    verification: { checks: [failed] },
+  })
+  expect(phaseStates(failedChecks)).toMatchObject({ executing: "done", verifying: "failed", complete: "skipped" })
+  expect(failedChecks.current).toBe("verifying")
+  const workerFailed = governance.runPhases({ status: "failed", activity: [at("execution_started")] })
+  expect(phaseStates(workerFailed)).toMatchObject({ executing: "failed", verifying: "upcoming" })
+  const denied = governance.runPhases({
+    status: "cancelled",
+    activity: [at("execution_started"), at("approval_requested")],
+    approvals: [{ status: "rejected" }],
+  })
+  expect(phaseStates(denied)).toMatchObject({ verifying: "failed", complete: "skipped" })
+})

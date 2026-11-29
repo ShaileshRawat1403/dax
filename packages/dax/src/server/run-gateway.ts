@@ -1427,6 +1427,10 @@ export namespace RunGateway {
             approvalId, status, title, reason, expectedConsequence, risk, decidedAt, decidedBy,
           })),
         error: state.error ? { code: state.error.code, message: state.error.message } : null,
+        completion: {
+          proof: projection.completion.genericCompletionProof?.decision ?? null,
+          integrityWarning: projection.completion.integrityWarning,
+        },
       }
     })
   }

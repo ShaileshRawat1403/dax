@@ -243,3 +243,84 @@ export function safeguardItems(safeguards, trust) {
   items.push(trustItem(trust))
   return items
 }
+
+/* ---------- Phases ---------- */
+
+export const phaseNames = ["understanding", "planning", "executing", "verifying", "complete"]
+const phaseLabels = {
+  understanding: "Understanding",
+  planning: "Planning",
+  executing: "Executing",
+  verifying: "Verifying",
+  complete: "Complete",
+}
+
+/** The run state in plain words, following the TUI's authority strip. */
+export function runStateLabel(run) {
+  const pending = run?.approvals?.some((approval) => approval.status === "pending")
+  switch (run?.status) {
+    case "created":
+    case "compiled":
+      return "Preparing the run"
+    case "queued":
+      return "Queued, waiting for a worker"
+    case "running":
+      return "Running"
+    case "waiting_approval":
+      return pending ? "Waiting for your decision" : "Waiting for approval"
+    case "completed":
+      return run.completion?.proof === "pass" && !run.completion?.integrityWarning
+        ? "Completed, proven"
+        : "Completed, proof unavailable"
+    case "failed":
+      return "Failed"
+    case "cancelled":
+      return "Cancelled"
+    default:
+      return "Status unknown"
+  }
+}
+
+/**
+ * The five phases of a governed run, each done, current, failed, upcoming or
+ * skipped (not reached because the run stopped earlier).
+ * Verifying covers the checks and the operator's review.
+ */
+export function runPhases(run) {
+  const seen = new Set((run?.activity ?? []).map((entry) => entry.eventType))
+  const status = run?.status
+  const checks = run?.verification?.checks ?? []
+  const checksFailed = checks.some((check) => check.status === "failed")
+  const approval = run?.approvals?.find((item) => item.status !== "pending") ?? run?.approvals?.[0]
+  const denied = approval?.status === "rejected" || approval?.status === "denied"
+  const started = seen.has("execution_started") || ["running", "waiting_approval", "completed"].includes(status)
+  const executed =
+    seen.has("verification_recorded") ||
+    seen.has("draft_created") ||
+    seen.has("approval_requested") ||
+    status === "waiting_approval" ||
+    status === "completed"
+  const terminal = ["completed", "failed", "cancelled"].includes(status)
+
+  const state = {
+    understanding: status === "created" ? "current" : "done",
+    planning: status === "created" ? "upcoming" : started ? "done" : terminal ? "failed" : "current",
+    executing: !started ? "upcoming" : executed ? "done" : terminal ? "failed" : "current",
+    verifying: !executed
+      ? "upcoming"
+      : status === "completed"
+        ? "done"
+        : terminal
+          ? checksFailed || denied || status === "failed" || status === "cancelled"
+            ? "failed"
+            : "done"
+          : "current",
+    complete: status === "completed" ? "done" : terminal ? "skipped" : "upcoming",
+  }
+  const current = phaseNames.find((name) => state[name] === "current" || state[name] === "failed")
+  return {
+    state: runStateLabel(run),
+    current: current ?? (status === "completed" ? "complete" : undefined),
+    phases: phaseNames.map((name) => ({ name, label: phaseLabels[name], state: state[name] })),
+  }
+}
