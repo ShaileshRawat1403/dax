@@ -1292,7 +1292,6 @@ select:focus-visible {
 /* ---------- Review panel ---------- */
 .review-panel {
   position: relative;
-  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
@@ -1302,16 +1301,18 @@ select:focus-visible {
 }
 .review-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 56px;
   padding: 10px 10px 10px 14px;
 }
 .tabs {
   display: flex;
-  flex: 1;
+  flex: 1 1 max-content;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1362,18 +1363,7 @@ select:focus-visible {
   display: flex;
   gap: 2px;
   flex: none;
-}
-@container (max-width: 390px) {
-  .review-bar {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-  .tabs {
-    flex-basis: 100%;
-  }
-  .review-actions {
-    margin-left: auto;
-  }
+  margin-left: auto;
 }
 .icon-collapse,
 #review-wide[aria-pressed="true"] .icon-expand {
