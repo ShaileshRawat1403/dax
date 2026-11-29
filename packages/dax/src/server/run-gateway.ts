@@ -1376,10 +1376,11 @@ export namespace RunGateway {
     return inspectRun(runId, (projection) => projection)
   }
 
-  export async function getWorkerReview(runId: string) {
+  export async function getWorkerReview(runId: string, includesDirectory?: (directory: string) => boolean) {
     // Canonical events are stored by run ID. First confirm the session belongs
     // to the project selected by the server's directory middleware.
-    await Session.get(runId)
+    const session = await Session.get(runId)
+    if (includesDirectory && !includesDirectory(session.directory)) throw new Session.IdentityMismatchError(runId)
 
     return inspectRun(runId, (projection, state) => {
       if (projection.contract.workflowClass !== "worker_run") return { kind: "not_worker" as const }
@@ -1877,11 +1878,16 @@ export namespace RunGateway {
     }
   }
 
-  export async function getOverview(limit = 25, workflowClass?: "worker_run"): Promise<RunOverviewResponse> {
+  export async function getOverview(
+    limit = 25,
+    workflowClass?: "worker_run",
+    includesDirectory?: (directory: string) => boolean,
+  ): Promise<RunOverviewResponse> {
     initialize()
 
     const runIds: string[] = []
     for await (const session of Session.list()) {
+      if (includesDirectory && !includesDirectory(session.directory)) continue
       const meta = await readRunMeta(session.id)
       if (!meta?.sourceSystem || (workflowClass && meta.workflowClass !== workflowClass)) continue
       runIds.push(session.id)

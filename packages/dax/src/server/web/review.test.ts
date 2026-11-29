@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test"
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { compileWithRunId } from "@/execution/compiler"
@@ -131,12 +131,17 @@ test("web review reads a project's durable worker review and serves the browser 
       message: "Verification changed a tracked file.",
     }
     const failedRunId = await seedWorkerRun(directory, failure)
+    const otherRunId = await seedWorkerRun(other)
     const otherId = await Instance.provide({
       directory: other,
       async fn() {
-        return Instance.project.id
+        const id = Instance.project.id
+        await Instance.dispose()
+        return id
       },
     })
+    await writeFile(path.join(other, ".env"), "DAX_TEST_SWITCH_ENV_PROBE=workspace-only\n")
+    let otherChatId: string | undefined
     await setLaunchDirectory(directory)
     const app = Server.App()
     const read = (route: string) => app.request(`http://localhost:4096${route}`)
@@ -226,9 +231,10 @@ test("web review reads a project's durable worker review and serves the browser 
       expect(await (await read("/review/account")).json()).toEqual({ access: "read-only", operator: null })
       expect((await read("/review/extensions")).status).toBe(403)
       expect((await (await read("/review/projects")).json()).projects).toHaveLength(1)
+      expect((await read(`/review/project?project=${otherId}`)).status).toBe(403)
 
-      const sendTask = (body: object, authorized = false) =>
-        app.request("http://localhost:4096/review/runs", {
+      const sendTask = (body: object, authorized = false, scope = "") =>
+        app.request("http://localhost:4096/review/runs" + scope, {
           method: "POST",
           headers: {
             host: "localhost:4096",
@@ -245,8 +251,9 @@ test("web review reads a project's durable worker review and serves the browser 
       }
       expect((await sendTask(task)).status).toBe(403)
       secret.mockResolvedValue({ serverPassword: "fixture-password" } as never)
-      const readOperator = (route: string) =>
+      const readOperator = (route: string, method = "GET") =>
         app.request(`http://localhost:4096/review/${route}`, {
+          method,
           headers: { authorization: `Basic ${btoa("dax:fixture-password")}` },
         })
       expect((await read("/review/account")).status).toBe(401)
@@ -254,6 +261,18 @@ test("web review reads a project's durable worker review and serves the browser 
       expect((await (await readOperator("projects")).json()).projects).toContainEqual(
         expect.objectContaining({ id: otherId, repository: other, git: true }),
       )
+      const selected = `?project=${otherId}`
+      expect((await read(`/review/project${selected}`)).status).toBe(401)
+      expect((await readOperator("project?project=unknown")).status).toBe(404)
+      expect((await readOperator(`project${selected}&directory=${encodeURIComponent(directory)}`)).status).toBe(400)
+      expect(await (await readOperator("project" + selected)).json()).toMatchObject({ repository: other })
+      expect(process.env.DAX_TEST_SWITCH_ENV_PROBE).toBeUndefined()
+      expect(await (await readOperator("project")).json()).toMatchObject({ repository: directory })
+      expect((await readOperator(`runs/${runId}${selected}`)).status).toBe(404)
+      expect((await readOperator(`runs/${otherRunId}`)).status).toBe(404)
+      expect((await readOperator(`runs/${otherRunId}${selected}`)).status).toBe(200)
+      const selectedRuns = await (await readOperator("runs" + selected)).json()
+      expect(selectedRuns.activeRuns.map(({ runId }: { runId: string }) => runId)).toEqual([otherRunId])
       const plugins = spyOn(Plugin, "toolsFromSources").mockResolvedValue([
         { hooks: {}, origin: ["configured", "file:///private/config/my-plugin.js"] },
       ])
@@ -288,6 +307,14 @@ test("web review reads a project's durable worker review and serves the browser 
       expect(chat.id).toMatch(/^ses_.+_webchat$/)
       expect(chat.title).toBe("New chat")
       expect(await (await chatRequest("")).json()).toEqual([chat])
+      const alternateChat = await readOperator("chats" + selected, "POST")
+      expect(alternateChat.status).toBe(201)
+      const otherChat = await alternateChat.json()
+      otherChatId = otherChat.id
+      expect(await (await readOperator("chats" + selected)).json()).toEqual([otherChat])
+      expect(await (await chatRequest("")).json()).toEqual([chat])
+      expect((await readOperator(`chats/${chat.id}${selected}`)).status).toBe(404)
+      expect((await chatRequest(`/${otherChat.id}`)).status).toBe(404)
       expect(await (await chatRequest(`/${chat.id}`)).json()).toMatchObject({ messages: [], progress: "idle" })
       expect((await chatRequest(`/${runId}`)).status).toBe(404)
       expect((await sendMessage(runId, { text: "Do something" })).status).toBe(404)
@@ -317,6 +344,10 @@ test("web review reads a project's durable worker review and serves the browser 
           workerConstraints: expect.objectContaining({ writeScope: task.writeScope, verification: task.verification }),
         }),
       )
+      expect((await sendTask(task, true, selected)).status).toBe(200)
+      expect(create).toHaveBeenLastCalledWith(
+        expect.objectContaining({ intent: { kind: "workflow_step", input: task.task, repoPath: other } }),
+      )
     } finally {
       create.mockRestore()
       secret.mockRestore()
@@ -326,7 +357,7 @@ test("web review reads a project's durable worker review and serves the browser 
     expect((await read(`/review/chats/${chatId}`)).status).toBe(200)
     await setLaunchDirectory(other)
     expect((await read(`/review/chats/${chatId}`)).status).toBe(404)
-    expect(await (await read("/review/chats")).json()).toEqual([])
+    expect(await (await read("/review/chats")).json()).toEqual([expect.objectContaining({ id: otherChatId })])
     expect((await read(`/review/runs/${runId}`)).status).toBe(404)
     await setLaunchDirectory(root)
     expect(await (await read("/review/projects")).json()).toMatchObject({

@@ -1,6 +1,10 @@
 import { Hono } from "hono"
+import { HTTPException } from "hono/http-exception"
+import { realpath } from "node:fs/promises"
+import path from "node:path"
 import { z } from "zod"
 import { Instance } from "@/project/instance"
+import { InstanceBootstrap } from "@/project/bootstrap"
 import { Project } from "@/project/project"
 import { Plugin } from "@/plugin"
 import { MCP } from "@/mcp"
@@ -12,6 +16,7 @@ import { Identifier } from "@/id/id"
 import { Session } from "@/session"
 import { Storage } from "@/storage/storage"
 import { RunGateway } from "../run-gateway"
+import { streamInstanceEvents } from "../instance-events"
 import { WebChatRoutes } from "./chat.review"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
@@ -57,6 +62,33 @@ export function WebReviewRoutes() {
     .get("/review.js", (c) => c.body(embeddedText(client), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/model.js", (c) => c.body(embeddedText(model), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/chat.js", (c) => c.body(embeddedText(chat), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
+    .use(async (c, next) => {
+      const selected = c.req.query("project")
+      if (selected === undefined) return next()
+      if (!(await getSecrets()).serverPassword)
+        return c.json({ error: "Switching projects requires local access." }, 403)
+      if (c.req.query("directory") !== undefined || c.req.header("x-dax-directory") !== undefined)
+        return c.json({ error: "Select the project by ID." }, 400)
+      const registered = (await Project.list()).find(
+        ({ id, vcs }) => id === selected && id !== "global" && vcs === "git",
+      )
+      const missing = () => c.json({ error: "The selected repository is unavailable in DAX." }, 404)
+      if (!registered || !path.isAbsolute(registered.worktree)) return missing()
+      const directory = await realpath(registered.worktree).catch(() => undefined)
+      if (!directory || directory !== path.resolve(registered.worktree) || directory === path.dirname(directory))
+        return missing()
+      const current = () => Instance.project.id === selected && Instance.worktree === directory
+      return Instance.provide({
+        directory,
+        init: async () => {
+          if (!current()) throw new HTTPException(404, { res: missing() })
+          // Repository-local env files would otherwise change process-wide credentials for other tabs.
+          await InstanceBootstrap({ loadEnvironment: false })
+        },
+        fn: () => (current() ? next() : missing()),
+      })
+    })
+    .get("/events", streamInstanceEvents)
     .route("/chats", WebChatRoutes())
     .get("/projects", async (c) => {
       const current = Instance.project
@@ -101,7 +133,7 @@ export function WebReviewRoutes() {
     .get("/project", async (c) => {
       const canWrite = Boolean((await getSecrets()).serverPassword)
       return c.json({
-        repository: Instance.worktree,
+        repository: Instance.project.id === "global" ? Instance.directory : Instance.worktree,
         git: Instance.project.vcs === "git",
         canStartRuns: canWrite,
         canChat: canWrite,
@@ -130,12 +162,12 @@ export function WebReviewRoutes() {
         return c.json({ error: "DAX did not start a worker run.", runId: run.runId }, 409)
       return c.json({ runId: run.runId })
     })
-    .get("/runs", async (c) => c.json(await RunGateway.getOverview(50, "worker_run")))
+    .get("/runs", async (c) => c.json(await RunGateway.getOverview(50, "worker_run", Instance.containsPath)))
     .get("/runs/:id", async (c) => {
       const parsed = Identifier.schema("session").safeParse(c.req.param("id"))
       if (!parsed.success) return c.json({ error: "Run not found in this project." }, 404)
       try {
-        return c.json(await RunGateway.getWorkerReview(parsed.data))
+        return c.json(await RunGateway.getWorkerReview(parsed.data, Instance.containsPath))
       } catch (error) {
         if (error instanceof Storage.NotFoundError || error instanceof Session.IdentityMismatchError)
           return c.json({ error: "Run not found in this project." }, 404)

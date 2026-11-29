@@ -15,6 +15,7 @@ import {
   matchSections,
   plural,
   rankCommands,
+  reviewProjectUrl,
   runSummary,
   splitPatch,
   statusLabel,
@@ -146,10 +147,11 @@ function announce(message) {
 }
 
 async function read(path, signal) {
-  const response = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store", signal })
-  if (response.status === 404) throw new Error("Run not found in this project.")
+  const url = path.startsWith("/review/") ? reviewProjectUrl(path) : path
+  const response = await fetch(url, { headers: { Accept: "application/json" }, cache: "no-store", signal })
   if (!response.ok) {
-    const error = new Error(`DAX could not load this data (HTTP ${response.status}).`)
+    const detail = await response.json().catch(() => undefined)
+    const error = new Error(detail?.error || `DAX could not load this data (HTTP ${response.status}).`)
     error.status = response.status
     throw error
   }
@@ -190,7 +192,7 @@ function renderQueue() {
     group.append(heading)
     for (const item of items) {
       const link = node("a", undefined, "run-link")
-      link.href = "/review?" + new URLSearchParams({ run: item.runId })
+      link.href = reviewProjectUrl("/review?" + new URLSearchParams({ run: item.runId }))
       link.dataset.runId = item.runId
       link.dataset.focusKey = `run:${item.runId}`
       link.dataset.tone = statusTone(item.status)
@@ -291,7 +293,7 @@ function renderHome() {
   const grid = node("div", undefined, "home-grid")
   for (const item of items) {
     const card = node("a", undefined, "home-card")
-    card.href = "/review?" + new URLSearchParams({ run: item.runId })
+    card.href = reviewProjectUrl("/review?" + new URLSearchParams({ run: item.runId }))
     card.dataset.runId = item.runId
     card.dataset.focusKey = `home:${item.runId}`
     card.dataset.tone = statusTone(item.status)
@@ -873,6 +875,7 @@ function showSection(section) {
   byId("section-status").hidden = !info.endpoint
   byId("section-status").textContent = info.endpoint ? "Loading…" : ""
   byId("project-body").replaceChildren()
+  byId("launch-workspace-link").hidden = section !== "project" || !new URLSearchParams(location.search).has("project")
   if (!info.endpoint) renderGovernance()
 }
 
@@ -900,29 +903,20 @@ function renderProjects({ current, projects }) {
   for (const item of projects.sort(
     (a, b) => Number(b.id === current) - Number(a.id === current) || b.updated - a.updated,
   )) {
-    const card = projectCard(
-      item.name || item.repository.split(/[\\/]/).filter(Boolean).at(-1) || "Local workspace",
-      "folder",
-    )
+    const name = item.name || item.repository.split(/[\\/]/).filter(Boolean).at(-1) || "Local workspace"
+    const card = projectCard(name, "folder")
     const active = item.id === current
     card.append(
       badge(active ? "passed" : "skipped", active ? "Current workspace" : "Previously opened"),
       node("p", item.repository, "project-path"),
-      node(
-        "p",
-        active
-          ? item.git
-            ? "Git repository"
-            : "Local directory"
-          : "Open DAX from this directory to use this project.",
-        "hint",
-      ),
+      node("p", item.git ? "Git repository" : "Local directory", "hint"),
     )
-    const action = node("button", undefined, "button")
-    action.type = "button"
-    action.append(node("span", active ? "Open workspace" : "Copy path"))
-    action.addEventListener("click", () => (active ? navigate("") : copyText(item.repository, action)))
-    card.append(action)
+    if (active || item.git) {
+      const action = node("a", active ? "Open workspace" : "Switch project", "button")
+      action.href = active ? reviewProjectUrl("/review") : reviewProjectUrl("/review?section=project", item.id)
+      action.setAttribute("aria-label", (active ? "Open " : "Switch to ") + name)
+      card.append(action)
+    }
     body.append(card)
   }
 }
@@ -1220,7 +1214,7 @@ function syncQueue() {
 }
 
 function navigate(search, { focusComposer = false, focusChat = false } = {}) {
-  const url = "/review" + (search ? "?" + search : "")
+  const url = reviewProjectUrl("/review" + (search ? "?" + search : ""))
   if (location.pathname + location.search !== url) history.pushState(null, "", url)
   route = readRoute()
   markCurrent()
@@ -1541,7 +1535,7 @@ async function launchTask() {
   const workerId = quickWorker.value
   const model = workerId === "antigravity" ? modelOptions?.find((option) => option.id === quickModel.value) : undefined
   try {
-    const response = await fetch("/review/runs", {
+    const response = await fetch(reviewProjectUrl("/review/runs"), {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
@@ -1677,6 +1671,7 @@ byId("rail-runs").addEventListener("click", () => {
 byId("rail-queue").addEventListener("click", openQueue)
 byId("rail-project").addEventListener("click", () => navigate("section=project"))
 for (const link of document.querySelectorAll(".workspace-sections a")) {
+  link.href = reviewProjectUrl(link.getAttribute("href"))
   link.addEventListener("click", (event) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()

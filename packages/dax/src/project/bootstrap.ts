@@ -17,10 +17,10 @@ import { loadEnvHierarchy } from "@/env/load"
 import { ModelsDev } from "../provider/models"
 import { Global } from "@/global"
 
-export async function InstanceBootstrap() {
+export async function InstanceBootstrap({ loadEnvironment = true } = {}) {
   Log.Default.info("bootstrapping", { directory: Instance.directory })
   await Global.ensureDirectories()
-  loadEnvHierarchy(Instance.directory)
+  if (loadEnvironment) loadEnvHierarchy(Instance.directory)
   ModelsDev.init()
   await PluginModule.Plugin.init()
   Share.init()

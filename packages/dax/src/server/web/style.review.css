@@ -2432,6 +2432,12 @@ button.tray-chip[aria-expanded="true"] {
 .section-heading {
   margin-block: 8px 22px;
 }
+#launch-workspace-link {
+  margin-top: 10px;
+}
+.project-page a.button {
+  text-decoration: none;
+}
 .project-page h2 {
   margin: 0 0 5px;
   font-size: clamp(26px, 4vw, 34px);

@@ -1,11 +1,13 @@
 /* global document */
+import { reviewProjectUrl } from "/review/model.js"
+
 const base = "/review/chats"
 const byId = (id) => document.getElementById(id)
 const chatQuery = (id) => new URLSearchParams({ chat: id }).toString()
 const chatPath = (id) => `${base}/${encodeURIComponent(id)}`
 
 async function api(path, { method = "GET", body, signal } = {}) {
-  const response = await fetch(path, {
+  const response = await fetch(reviewProjectUrl(path), {
     method,
     cache: "no-store",
     signal: signal ?? (method === "GET" ? AbortSignal.timeout(10_000) : undefined),
@@ -60,7 +62,7 @@ export function createChat({ navigate, setTitle }) {
     const focused = document.activeElement?.dataset.chatId
     for (const item of items) {
       const link = element("a", item.title, "chat-link")
-      link.href = `/review?${chatQuery(item.id)}`
+      link.href = reviewProjectUrl(`/review?${chatQuery(item.id)}`)
       link.dataset.chatId = item.id
       link.title = item.title
       if (selection?.id === item.id) link.setAttribute("aria-current", "page")
@@ -364,7 +366,7 @@ export function createChat({ navigate, setTitle }) {
 
   function connect() {
     if (stream) return
-    stream = new globalThis.EventSource("/event")
+    stream = new globalThis.EventSource(reviewProjectUrl("/review/events"))
     stream.addEventListener("open", () => {
       connected = true
       refreshList()

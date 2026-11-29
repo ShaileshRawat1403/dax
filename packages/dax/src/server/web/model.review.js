@@ -1,6 +1,14 @@
 // Pure view-model helpers for the DAX workspace. This module has no DOM access
 // so the browser client and bun tests share the same logic.
 
+export function reviewProjectUrl(path, project = new URLSearchParams(globalThis.location?.search).get("project")) {
+  const [pathname, search] = path.split("?", 2)
+  const params = new URLSearchParams(search)
+  if (project) params.set("project", project)
+  const query = params.toString()
+  return pathname + (query ? "?" + query : "")
+}
+
 export const statusLabels = {
   waiting_approval: "Needs review",
   pending: "Pending",
