@@ -154,3 +154,97 @@ test("run search matches every word against title, ID, and status label", () => 
   expect(model.matchesFilter(item, "retry completed")).toBe(false)
   expect(model.visiblePath("a‮b.ts")).toBe("a\\u{202E}b.ts")
 })
+
+function git(cwd: string, ...args: string[]) {
+  const result = Bun.spawnSync(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], {
+    cwd,
+  })
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${result.stderr.toString()}`)
+  return result.stdout.toString()
+}
+
+test("splitPatch reads exact paths from a real Git patch with quoted, Unicode, and duplicate names", async () => {
+  const { mkdtemp, mkdir, writeFile, rm, rename } = await import("node:fs/promises")
+  const { tmpdir } = await import("node:os")
+  const path = await import("node:path")
+  const root = await mkdtemp(path.join(tmpdir(), "dax-web-patch-"))
+  try {
+    // Quotes and tabs are not valid in Windows file names.
+    const portable = process.platform !== "win32"
+    const original = [
+      "src/util.ts",
+      "lib/util.ts",
+      "docs/naïve café.md",
+      "sp ace/file name.ts",
+      "old/ünïcode.ts",
+      "gone/ß.ts",
+      ...(portable ? ['notes/say "hi".txt', "notes/tab\there.ts"] : []),
+    ]
+    git(root, "init", "--quiet")
+    for (const name of original) {
+      await mkdir(path.join(root, path.dirname(name)), { recursive: true })
+      await writeFile(path.join(root, name), `${name}\nline two\nline three\n`)
+    }
+    git(root, "add", "-A")
+    git(root, "commit", "--quiet", "-m", "base")
+    for (const name of original.filter((name) => !name.startsWith("old/") && !name.startsWith("gone/"))) {
+      await writeFile(path.join(root, name), `${name}\nline two changed\nline three\n`)
+    }
+    await mkdir(path.join(root, "new"))
+    await rename(path.join(root, "old/ünïcode.ts"), path.join(root, "new/ünïcode.ts"))
+    await rm(path.join(root, "gone/ß.ts"))
+    await writeFile(path.join(root, "ícon.bin"), new Uint8Array([0, 1, 2, 3]))
+    git(root, "add", "-A")
+
+    const expected = [
+      "src/util.ts",
+      "lib/util.ts",
+      "docs/naïve café.md",
+      "sp ace/file name.ts",
+      "new/ünïcode.ts",
+      "gone/ß.ts",
+      "ícon.bin",
+      ...(portable ? ['notes/say "hi".txt', "notes/tab\there.ts"] : []),
+    ].sort()
+    for (const quotePath of ["true", "false"]) {
+      const patch = git(root, "-c", `core.quotePath=${quotePath}`, "diff", "--cached", "--find-renames")
+      const { files } = model.splitPatch(patch)
+      const paths = files.map((file: { path: string }) => file.path)
+      expect(paths.toSorted()).toEqual(expected)
+      expect(paths).not.toContain("Patch")
+      const byPath = new Map(files.map((file: { path: string }) => [file.path, file]))
+      expect(byPath.get("new/ünïcode.ts")).toMatchObject({
+        status: "renamed",
+        previousPath: "old/ünïcode.ts",
+        body: [{ kind: "meta", text: "Renamed from old/ünïcode.ts" }],
+      })
+      expect(byPath.get("gone/ß.ts")).toMatchObject({ status: "deleted", removed: 3 })
+      expect(byPath.get("ícon.bin")).toMatchObject({ status: "added", added: 0 })
+      expect(byPath.get("src/util.ts")).toMatchObject({ added: 1, removed: 1 })
+      expect(byPath.get("lib/util.ts")).toMatchObject({ added: 1, removed: 1 })
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("readGitPath decodes Git C-quoted names and pathKey matches NFC and NFD forms", () => {
+  expect(model.readGitPath('"a/say \\"hi\\".txt" "b/x"')).toEqual({ name: 'a/say "hi".txt', rest: ' "b/x"' })
+  expect(model.readGitPath('"a/na\\303\\257ve\\tx"')).toEqual({ name: "a/naïve\tx", rest: "" })
+  expect(model.readGitPath("a/plain")).toBeUndefined()
+  expect(model.pathKey("café.md")).toBe(model.pathKey("café.md"))
+})
+
+test("createLatest lets only the most recent request finish rendering", () => {
+  const latest = model.createLatest()
+  const first = latest.start()
+  expect(latest.busy).toBe(true)
+  const second = latest.start()
+  expect(first.signal.aborted).toBe(true)
+  expect(first.isCurrent()).toBe(false)
+  expect(second.isCurrent()).toBe(true)
+  first.finish()
+  expect(latest.busy).toBe(true)
+  second.finish()
+  expect(latest.busy).toBe(false)
+})

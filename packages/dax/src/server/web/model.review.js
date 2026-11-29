@@ -106,6 +106,100 @@ export function plural(count, one, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`
 }
 
+const cEscapes = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 }
+
+/**
+ * Reads one Git path token from the start of `text`. Git C-quotes names that
+ * contain control characters, quotes, backslashes, or (by default) non-ASCII
+ * bytes, writing those bytes as octal escapes. Returns the decoded name and
+ * the unread remainder, or undefined when `text` does not start with a token.
+ * @param {string} text
+ * @returns {{ name: string, rest: string } | undefined}
+ */
+export function readGitPath(text) {
+  if (!text.startsWith('"')) return undefined
+  const bytes = []
+  const encoder = new TextEncoder()
+  let index = 1
+  while (index < text.length) {
+    const character = text[index]
+    if (character === '"') {
+      return { name: new TextDecoder().decode(new Uint8Array(bytes)), rest: text.slice(index + 1) }
+    }
+    if (character === "\\") {
+      const next = text[index + 1]
+      const octal = /^[0-7]{1,3}/.exec(text.slice(index + 1))
+      if (octal) {
+        bytes.push(parseInt(octal[0], 8) & 0xff)
+        index += 1 + octal[0].length
+        continue
+      }
+      if (next !== undefined && Object.hasOwn(cEscapes, next)) {
+        bytes.push(cEscapes[next])
+        index += 2
+        continue
+      }
+      index += 1
+      continue
+    }
+    const codePoint = text.codePointAt(index) ?? 0
+    const literal = String.fromCodePoint(codePoint)
+    bytes.push(...encoder.encode(literal))
+    index += literal.length
+  }
+  return undefined
+}
+
+/**
+ * Parses the path from a `---`, `+++`, `rename`, or `copy` line value.
+ * @param {string} value
+ * @param {string} prefix
+ */
+function patchPath(value, prefix) {
+  const quoted = readGitPath(value)
+  // Git appends a tab after unquoted names that contain spaces.
+  const raw = quoted ? quoted.name : value.replace(/\t.*$/, "")
+  if (raw === "/dev/null") return null
+  return prefix && raw.startsWith(prefix) ? raw.slice(prefix.length) : raw
+}
+
+/**
+ * Parses both names from a `diff --git` header. Unquoted names may contain
+ * spaces, so the split is taken where both sides name the same file when
+ * possible, which is the case for every change except renames and copies.
+ * @param {string} header
+ */
+function headerPaths(header) {
+  const rest = header.slice("diff --git ".length)
+  const first = readGitPath(rest)
+  if (first) {
+    const tail = first.rest.replace(/^ /, "")
+    const second = readGitPath(tail)
+    return { old: strip(first.name, "a/"), new: strip(second ? second.name : tail, "b/") }
+  }
+  if (!rest.startsWith("a/")) return undefined
+  const quotedSecond = rest.indexOf(' "b/')
+  if (quotedSecond > 0) {
+    const second = readGitPath(rest.slice(quotedSecond + 1))
+    if (second) return { old: rest.slice(2, quotedSecond), new: strip(second.name, "b/") }
+  }
+  const splits = []
+  for (let index = rest.indexOf(" b/"); index > 0; index = rest.indexOf(" b/", index + 1)) splits.push(index)
+  const same = splits.find((index) => rest.slice(2, index) === rest.slice(index + 3))
+  const index = same ?? splits.at(-1)
+  if (index === undefined) return undefined
+  return { old: rest.slice(2, index), new: rest.slice(index + 3) }
+}
+
+function strip(name, prefix) {
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name
+}
+
+/** Normalizes a path for matching the recorded change list to patch sections. */
+export function pathKey(path) {
+  return String(path).normalize("NFC")
+}
+
 /** Splits a unified patch into per-file sections with line statistics. */
 export function splitPatch(patch, limit = 250_000) {
   if (!patch) return { files: [], truncated: false }
@@ -113,7 +207,10 @@ export function splitPatch(patch, limit = 250_000) {
   const files = preview.split(/\n(?=diff --git )/).map((section) => {
     const lines = section.split("\n")
     const header = lines[0] ?? ""
-    const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(header)
+    const isGit = header.startsWith("diff --git ")
+    const fromHeader = isGit ? headerPaths(header) : undefined
+    let oldPath = fromHeader?.old
+    let newPath = fromHeader?.new
     let status = "modified"
     let added = 0
     let removed = 0
@@ -121,7 +218,7 @@ export function splitPatch(patch, limit = 250_000) {
     const body = []
     let oldLine = 0
     let newLine = 0
-    for (const line of match ? lines.slice(1) : lines) {
+    for (const line of isGit ? lines.slice(1) : lines) {
       if (line.startsWith("@@")) {
         inHunk = true
         const numbers = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line)
@@ -135,8 +232,24 @@ export function splitPatch(patch, limit = 250_000) {
       if (!inHunk) {
         if (line.startsWith("new file mode")) status = "added"
         else if (line.startsWith("deleted file mode")) status = "deleted"
-        else if (line.startsWith("rename from")) status = "renamed"
-        if (!match) body.push({ kind: "meta", text: line })
+        else if (line.startsWith("rename from ")) {
+          status = "renamed"
+          oldPath = patchPath(line.slice(12), "") ?? oldPath
+        } else if (line.startsWith("rename to ")) newPath = patchPath(line.slice(10), "") ?? newPath
+        else if (line.startsWith("copy from ")) {
+          status = "copied"
+          oldPath = patchPath(line.slice(10), "") ?? oldPath
+        } else if (line.startsWith("copy to ")) newPath = patchPath(line.slice(8), "") ?? newPath
+        else if (line.startsWith("--- ")) {
+          const path = patchPath(line.slice(4), "a/")
+          if (path !== null) oldPath = path
+        } else if (line.startsWith("+++ ")) {
+          const path = patchPath(line.slice(4), "b/")
+          if (path !== null) newPath = path
+        } else if (isGit && line.startsWith("Binary files ")) {
+          body.push({ kind: "meta", text: line })
+        }
+        if (!isGit) body.push({ kind: "meta", text: line })
         continue
       }
       if (line.startsWith("+")) {
@@ -152,10 +265,44 @@ export function splitPatch(patch, limit = 250_000) {
       }
     }
     while (body.length && body.at(-1).kind === "" && body.at(-1).text === "") body.pop()
-    const path = match ? (status === "deleted" ? match[1] : match[2]) : "Patch"
-    return { path, previousPath: match && match[1] !== match[2] ? match[1] : undefined, status, added, removed, body }
+    const path = (status === "deleted" ? oldPath : newPath) ?? oldPath ?? newPath ?? "Patch"
+    const previousPath = oldPath && newPath && oldPath !== newPath ? oldPath : undefined
+    // Renames, copies, and mode changes can carry no hunks; say what changed.
+    if (body.length === 0 && previousPath) {
+      body.push({ kind: "meta", text: `${status === "copied" ? "Copied" : "Renamed"} from ${previousPath}` })
+    } else if (body.length === 0 && isGit) {
+      body.push({ kind: "meta", text: "No content changes." })
+    }
+    return { path, previousPath, status, added, removed, body }
   })
   return { files, truncated: preview.length < patch.length }
+}
+
+/**
+ * Lets only the most recent request render. Starting a request aborts the one
+ * before it; `isCurrent` stays true only until another request starts.
+ */
+export function createLatest() {
+  let generation = 0
+  let controller
+  return {
+    get busy() {
+      return controller !== undefined
+    },
+    start() {
+      controller?.abort()
+      const mine = new AbortController()
+      controller = mine
+      const id = ++generation
+      return {
+        signal: mine.signal,
+        isCurrent: () => id === generation,
+        finish() {
+          if (id === generation) controller = undefined
+        },
+      }
+    },
+  }
 }
 
 export function checkSummary(verification) {

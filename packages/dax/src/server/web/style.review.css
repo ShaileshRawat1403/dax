@@ -575,8 +575,15 @@ select:focus-visible {
 }
 
 /* ---------- Task pane ---------- */
-main {
+.panes {
   grid-column: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+  min-width: 0;
+}
+.conversation {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   min-height: 0;
@@ -615,7 +622,7 @@ main {
   color: var(--text-2);
   font: 12px var(--mono);
 }
-.starter h1 {
+.starter h2 {
   font-size: 24px;
   font-weight: 640;
   letter-spacing: -0.02em;
@@ -982,7 +989,6 @@ main {
 /* ---------- Review pane ---------- */
 .review-panel {
   position: relative;
-  grid-column: 2;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
@@ -1501,17 +1507,13 @@ button.file-row:hover {
   outline: none;
 }
 @media (min-width: 1120px) {
-  .workspace[data-review="visible"] {
-    grid-template-columns: var(--rail-width) minmax(0, 1fr) min(48vw, var(--review-width, clamp(360px, 36vw, 620px)));
-  }
-  .workspace[data-review="visible"][data-rail="closed"] {
-    grid-template-columns: 0 minmax(0, 1fr) min(48vw, var(--review-width, clamp(360px, 36vw, 620px)));
+  .workspace[data-review="visible"] .panes {
+    grid-template-columns: minmax(0, 1fr) min(48vw, var(--review-width, clamp(360px, 36vw, 620px)));
   }
   #review-divider {
     display: block;
   }
   .review-panel {
-    grid-column: 3;
     border-left: 1px solid var(--line);
   }
   .segmented {
@@ -1568,7 +1570,7 @@ button.file-row:hover {
   .review-scroll {
     padding: 10px 10px 24px;
   }
-  .starter h1 {
+  .starter h2 {
     font-size: 21px;
   }
 }

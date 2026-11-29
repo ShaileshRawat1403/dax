@@ -136,6 +136,8 @@ test("web review reads a project's durable worker review and serves the browser 
     const html = await page.text()
     expect(html).toContain("New task")
     for (const id of [
+      '<main id="main" class="panes">',
+      'id="task-pane"',
       'id="quick-intent"',
       'id="pane-switch"',
       'id="review-divider"',

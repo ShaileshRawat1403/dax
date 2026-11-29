@@ -69,7 +69,7 @@
         <span id="project-name" class="crumb" hidden></span>
       </div>
       <div id="pane-switch" class="segmented" role="group" aria-label="Workspace panes" hidden>
-        <button id="task-pane-button" type="button" aria-controls="main" aria-pressed="true">Task</button>
+        <button id="task-pane-button" type="button" aria-controls="task-pane" aria-pressed="true">Task</button>
         <button id="review-pane-button" type="button" aria-controls="review-panel" aria-pressed="false">
           Review<span id="review-pane-dot" class="dot" hidden></span>
         </button>
@@ -103,123 +103,126 @@
       </aside>
       <div id="rail-scrim" class="rail-scrim" aria-hidden="true"></div>
 
-      <main id="main" class="conversation" data-mode="loading">
-        <div class="conversation-scroll">
-          <div class="conversation-content">
-            <div id="notice" class="notice" role="status">Loading workspace…</div>
-            <section id="starter" class="starter" aria-labelledby="starter-title" hidden>
-              <p id="starter-project" class="starter-project"></p>
-              <h1 id="starter-title">What should DAX work on?</h1>
-              <p>DAX runs a worker in a disposable checkout, verifies the result, and waits for your review.</p>
-            </section>
-            <article id="review" aria-labelledby="intent" hidden>
-              <header class="run-header">
-                <div class="run-meta">
-                  <span id="status" class="pill"></span>
-                  <span id="repository" class="meta-item"></span>
-                  <time id="created" class="meta-item"></time>
-                  <button id="copy-run-id" class="meta-button" type="button" aria-label="Copy run ID">
-                    <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><span>Run ID</span>
-                  </button>
-                </div>
-                <h1 id="intent" class="run-title"></h1>
-                <button id="intent-toggle" class="text-button" type="button" aria-controls="intent" hidden>
-                  Show full task
-                </button>
-              </header>
-              <section id="run-state" class="state-card" aria-label="Run status"></section>
-              <section id="activity" class="activity" aria-labelledby="activity-title">
-                <h2 id="activity-title" class="section-label">Progress</h2>
-                <ol id="milestones" class="milestones"></ol>
-                <details id="event-log" class="event-log">
-                  <summary>All events <span id="event-count"></span></summary>
-                  <ol id="activity-events"></ol>
-                </details>
+      <main id="main" class="panes">
+        <h1 id="page-title" class="visually-hidden">DAX workspace</h1>
+        <section id="task-pane" class="conversation" aria-label="Task" data-mode="loading">
+          <div class="conversation-scroll">
+            <div class="conversation-content">
+              <div id="notice" class="notice" role="status">Loading workspace…</div>
+              <section id="starter" class="starter" aria-labelledby="starter-title" hidden>
+                <p id="starter-project" class="starter-project"></p>
+                <h2 id="starter-title">What should DAX work on?</h2>
+                <p>DAX runs a worker in a disposable checkout, verifies the result, and waits for your review.</p>
               </section>
-            </article>
+              <article id="review" aria-labelledby="intent" hidden>
+                <header class="run-header">
+                  <div class="run-meta">
+                    <span id="status" class="pill"></span>
+                    <span id="repository" class="meta-item"></span>
+                    <time id="created" class="meta-item"></time>
+                    <button id="copy-run-id" class="meta-button" type="button" aria-label="Copy run ID">
+                      <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><span>Run ID</span>
+                    </button>
+                  </div>
+                  <h2 id="intent" class="run-title"></h2>
+                  <button id="intent-toggle" class="text-button" type="button" aria-controls="intent" hidden>
+                    Show full task
+                  </button>
+                </header>
+                <section id="run-state" class="state-card" aria-label="Run status"></section>
+                <section id="activity" class="activity" aria-labelledby="activity-title">
+                  <h2 id="activity-title" class="section-label">Progress</h2>
+                  <ol id="milestones" class="milestones"></ol>
+                  <details id="event-log" class="event-log">
+                    <summary>All events <span id="event-count"></span></summary>
+                    <ol id="activity-events"></ol>
+                  </details>
+                </section>
+              </article>
+            </div>
           </div>
-        </div>
-        <div class="composer-dock">
-          <form id="quick-task" class="composer" aria-labelledby="composer-label">
-            <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
-            <textarea
-              id="quick-intent"
-              rows="1"
-              maxlength="20000"
-              required
-              placeholder="Describe a new task for DAX…"
-              aria-describedby="composer-access"
-            ></textarea>
-            <div class="composer-bar">
-              <label class="worker-pick">
-                <span class="visually-hidden">Worker</span>
-                <select id="quick-worker"></select>
-              </label>
-              <span class="composer-hint" aria-hidden="true">Paths and checks next</span>
-              <button
-                id="quick-submit"
-                type="submit"
-                class="send"
-                aria-label="Set up task"
-                title="Set up task (Enter)"
-                disabled
+          <div class="composer-dock">
+            <form id="quick-task" class="composer" aria-labelledby="composer-label">
+              <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
+              <textarea
+                id="quick-intent"
+                rows="1"
+                maxlength="20000"
+                required
+                placeholder="Describe a new task for DAX…"
+                aria-describedby="composer-access"
+              ></textarea>
+              <div class="composer-bar">
+                <label class="worker-pick">
+                  <span class="visually-hidden">Worker</span>
+                  <select id="quick-worker"></select>
+                </label>
+                <span class="composer-hint" aria-hidden="true">Paths and checks next</span>
+                <button
+                  id="quick-submit"
+                  type="submit"
+                  class="send"
+                  aria-label="Set up task"
+                  title="Set up task (Enter)"
+                  disabled
+                >
+                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                </button>
+              </div>
+            </form>
+            <p id="composer-access" class="composer-access" role="status"></p>
+          </div>
+        </section>
+
+        <section id="review-panel" class="review-panel" aria-labelledby="review-title" hidden>
+          <div
+            id="review-divider"
+            role="separator"
+            tabindex="0"
+            aria-label="Resize review panel"
+            aria-orientation="vertical"
+            aria-valuemin="330"
+            aria-valuemax="620"
+            aria-valuenow="420"
+            hidden
+          ></div>
+          <div class="review-bar">
+            <div class="review-head">
+              <h2 id="review-title">Review</h2>
+              <span id="review-status" class="pill"></span>
+              <a
+                id="patch-download"
+                class="icon-button"
+                download="dax-review.patch"
+                aria-label="Download patch"
+                title="Download patch"
+                hidden
               >
-                <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
+              </a>
+            </div>
+            <div class="tabs" role="group" aria-label="Review sections">
+              <button type="button" data-view="changes" aria-pressed="true" aria-controls="changes">
+                Changes <span id="change-count" class="count"></span>
+              </button>
+              <button type="button" data-view="checks" aria-pressed="false" aria-controls="checks">
+                Checks <span id="check-count" class="count"></span>
+              </button>
+              <button type="button" data-view="approval" aria-pressed="false" aria-controls="approval">
+                Approval <span id="approval-dot" class="dot" hidden></span>
               </button>
             </div>
-          </form>
-          <p id="composer-access" class="composer-access" role="status"></p>
-        </div>
+          </div>
+          <div class="review-scroll">
+            <section id="changes" class="view" aria-label="Changes">
+              <div id="file-list"></div>
+              <div id="patch"></div>
+            </section>
+            <section id="checks" class="view" aria-label="Checks" hidden></section>
+            <section id="approval" class="view" aria-label="Approval" hidden></section>
+          </div>
+        </section>
       </main>
-
-      <aside id="review-panel" class="review-panel" aria-labelledby="review-title" hidden>
-        <div
-          id="review-divider"
-          role="separator"
-          tabindex="0"
-          aria-label="Resize review panel"
-          aria-orientation="vertical"
-          aria-valuemin="330"
-          aria-valuemax="620"
-          aria-valuenow="420"
-          hidden
-        ></div>
-        <div class="review-bar">
-          <div class="review-head">
-            <h2 id="review-title">Review</h2>
-            <span id="review-status" class="pill"></span>
-            <a
-              id="patch-download"
-              class="icon-button"
-              download="dax-review.patch"
-              aria-label="Download patch"
-              title="Download patch"
-              hidden
-            >
-              <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
-            </a>
-          </div>
-          <div class="tabs" role="group" aria-label="Review sections">
-            <button type="button" data-view="changes" aria-pressed="true" aria-controls="changes">
-              Changes <span id="change-count" class="count"></span>
-            </button>
-            <button type="button" data-view="checks" aria-pressed="false" aria-controls="checks">
-              Checks <span id="check-count" class="count"></span>
-            </button>
-            <button type="button" data-view="approval" aria-pressed="false" aria-controls="approval">
-              Approval <span id="approval-dot" class="dot" hidden></span>
-            </button>
-          </div>
-        </div>
-        <div class="review-scroll">
-          <section id="changes" class="view" aria-label="Changes">
-            <div id="file-list"></div>
-            <div id="patch"></div>
-          </section>
-          <section id="checks" class="view" aria-label="Checks" hidden></section>
-          <section id="approval" class="view" aria-label="Approval" hidden></section>
-        </div>
-      </aside>
     </div>
     <p id="announcer" class="visually-hidden" role="status" aria-live="polite"></p>
 

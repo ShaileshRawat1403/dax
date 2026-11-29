@@ -2,12 +2,14 @@
 import {
   activeStatuses,
   checkSummary,
+  createLatest,
   eventLabels,
   formatClock,
   formatDuration,
   formatWhen,
   matchesFilter,
   milestones,
+  pathKey,
   plural,
   runSummary,
   splitPatch,
@@ -19,7 +21,8 @@ import {
 const byId = (id) => document.getElementById(id)
 const tabs = [...document.querySelectorAll("[data-view]")]
 const workspace = byId("workspace")
-const main = byId("main")
+const conversation = byId("task-pane")
+const requests = createLatest()
 const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator.platform || globalThis.navigator.userAgent)
 
 let route = readRoute()
@@ -32,7 +35,9 @@ let selectedRun
 let queueGroups = []
 let modelOptions
 let chosenView
-let loading = false
+let lastRunSnapshot
+let lastQueueSnapshot
+const openChecks = new Map()
 let eventLogOpen = false
 let openFiles = new Map()
 let reviewedRunId
@@ -82,8 +87,8 @@ function announce(message) {
   }, 30)
 }
 
-async function read(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store" })
+async function read(path, signal) {
+  const response = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store", signal })
   if (response.status === 404) throw new Error("Run not found in this project.")
   if (!response.ok) throw new Error(`DAX could not load this data (HTTP ${response.status}).`)
   return response.json()
@@ -124,10 +129,8 @@ function renderQueue() {
       const link = node("a", undefined, "run-link")
       link.href = "/review?" + new URLSearchParams({ run: item.runId })
       link.dataset.runId = item.runId
+      link.dataset.focusKey = `run:${item.runId}`
       link.dataset.tone = statusTone(item.status)
-      if (item.runId === selectedRun?.runId || (!route.fresh && item.runId === route.run)) {
-        link.setAttribute("aria-current", "page")
-      }
       const name = node("span", item.title || item.runId, "run-name")
       const meta = node("span", undefined, "run-sub")
       const dot = node("span", undefined, "status-dot")
@@ -139,6 +142,40 @@ function renderQueue() {
     nav.append(group)
   }
   if (filter && nav.childElementCount === 0) nav.append(node("p", "No matching runs.", "queue-empty"))
+  markCurrent()
+}
+
+/** The highlighted run follows the requested route immediately, before its data arrives. */
+function currentRunId() {
+  if (route.fresh) return undefined
+  return route.run ?? selectedRun?.runId
+}
+
+function markCurrent() {
+  const current = currentRunId()
+  for (const link of byId("run-list").querySelectorAll(".run-link")) {
+    if (link.dataset.runId === current) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
+  }
+}
+
+/**
+ * Re-renders without losing the reader's place: the focused control (matched
+ * by its focus key) and both pane scroll positions survive the update.
+ */
+function preservingPlace(render) {
+  const active = document.activeElement
+  const key = active?.closest?.("[data-focus-key]")?.dataset.focusKey
+  const scrollers = [...document.querySelectorAll(".conversation-scroll, .review-scroll, #run-list")]
+  const positions = scrollers.map((element) => element.scrollTop)
+  render()
+  scrollers.forEach((element, index) => {
+    element.scrollTop = positions[index]
+  })
+  if (key && !active.isConnected) {
+    const match = [...document.querySelectorAll("[data-focus-key]")].find((element) => element.dataset.focusKey === key)
+    match?.focus({ preventScroll: true })
+  }
 }
 
 /* ---------- Review pane ---------- */
@@ -156,7 +193,7 @@ function renderPatch(run) {
 
   const { files: sections, truncated } = splitPatch(run.patch)
   if (reviewedRunId !== run.runId) openFiles = new Map()
-  const stats = new Map(sections.map((section) => [section.path, section]))
+  const stats = new Map(sections.map((section) => [pathKey(section.path), section]))
 
   if (run.changes.length) {
     const list = node("ul", undefined, "file-list")
@@ -164,10 +201,11 @@ function renderPatch(run) {
     for (const file of run.changes) {
       const item = node("li")
       const path = visiblePath(file)
-      const section = stats.get(file)
+      const section = stats.get(pathKey(file))
       const row = node(section ? "button" : "div", undefined, "file-row")
       if (section) {
         row.type = "button"
+        row.dataset.focusKey = `file:${pathKey(file)}`
         row.addEventListener("click", () => revealFile(file))
       }
       const slash = path.lastIndexOf("/")
@@ -206,8 +244,9 @@ function renderPatch(run) {
 
   for (const [index, section] of sections.entries()) {
     const block = node("details", undefined, "patch-file")
-    block.dataset.path = section.path
+    block.dataset.path = pathKey(section.path)
     const summary = node("summary")
+    summary.dataset.focusKey = `diff:${pathKey(section.path)}`
     summary.append(icon("chevron", "icon chevron"))
     const title = node("span", visiblePath(section.path), "patch-path")
     title.title = section.previousPath ? `${section.previousPath} → ${section.path}` : section.path
@@ -219,7 +258,7 @@ function renderPatch(run) {
     code.tabIndex = 0
     code.setAttribute("aria-label", `Diff for ${section.path}`)
     function populate() {
-      openFiles.set(section.path, block.open)
+      openFiles.set(pathKey(section.path), block.open)
       if (!block.open || code.hasChildNodes()) return
       const fragment = document.createDocumentFragment()
       for (const line of section.body) {
@@ -231,7 +270,7 @@ function renderPatch(run) {
       code.append(fragment)
     }
     block.append(code)
-    block.open = openFiles.get(section.path) ?? index === 0
+    block.open = openFiles.get(pathKey(section.path)) ?? index === 0
     populate()
     block.addEventListener("toggle", populate)
     patch.append(block)
@@ -249,7 +288,8 @@ function diffStat(section) {
 }
 
 function revealFile(path) {
-  const block = [...byId("patch").querySelectorAll(".patch-file")].find((element) => element.dataset.path === path)
+  const key = pathKey(path)
+  const block = [...byId("patch").querySelectorAll(".patch-file")].find((element) => element.dataset.path === key)
   if (!block) return
   block.open = true
   block.scrollIntoView({
@@ -273,8 +313,11 @@ function renderChecks(verification) {
   for (const check of verification.checks) {
     const item = node("details", undefined, "check")
     item.dataset.tone = statusTone(check.status)
-    item.open = check.status === "failed"
+    const checkKey = check.id ?? `${check.label}\u0000${check.command}`
+    item.open = openChecks.get(checkKey) ?? check.status === "failed"
+    item.addEventListener("toggle", () => openChecks.set(checkKey, item.open))
     const header = node("summary")
+    header.dataset.focusKey = `check:${checkKey}`
     const mark = node("span", undefined, "check-mark")
     mark.append(icon(check.status === "passed" ? "check" : check.status === "failed" ? "x" : "chevron"))
     const title = node("span", undefined, "check-title")
@@ -315,6 +358,7 @@ function commandBlock(command) {
   const copy = node("button", undefined, "meta-button")
   copy.type = "button"
   copy.setAttribute("aria-label", `Copy command: ${command}`)
+  copy.dataset.focusKey = `command:${command}`
   copy.append(icon("copy"), node("span", "Copy"))
   copy.addEventListener("click", () => copyText(command, copy))
   wrap.append(icon("terminal", "icon command-icon"), code, copy)
@@ -387,6 +431,7 @@ function renderRunState(run) {
   if (summary.review) {
     const open = node("button", undefined, "button" + (summary.tone === "attention" ? " primary" : ""))
     open.type = "button"
+    open.dataset.focusKey = "state:open"
     open.append(
       node("span", run.status === "failed" && checkSummary(run.verification).failed ? "View checks" : "Open review"),
     )
@@ -402,6 +447,7 @@ function renderRunState(run) {
   if (summary.approvalCommand) {
     const copy = node("button", undefined, "button")
     copy.type = "button"
+    copy.dataset.focusKey = "state:copy"
     copy.title = summary.approvalCommand
     copy.append(icon("terminal"), node("span", "Copy CLI approval"))
     copy.addEventListener("click", () => copyText(summary.approvalCommand, copy))
@@ -455,7 +501,7 @@ function syncTitleToggle() {
 }
 
 function setMode(mode) {
-  main.dataset.mode = mode
+  conversation.dataset.mode = mode
   byId("starter").hidden = mode !== "new"
   byId("review").hidden = mode !== "run"
   byId("notice").hidden = mode !== "notice"
@@ -472,6 +518,7 @@ function renderRun(run) {
     byId("intent-toggle").textContent = "Show full task"
     byId("intent-toggle").setAttribute("aria-expanded", "false")
     eventLogOpen = false
+    openChecks.clear()
   }
   document.title = `${run.intent?.slice(0, 60) || "Worker run"} · DAX`
   const repository = byId("repository")
@@ -517,6 +564,7 @@ function renderRun(run) {
 
 function showNotice(message) {
   selectedRun = undefined
+  lastRunSnapshot = undefined
   setReviewVisible(false)
   setMode("notice")
   byId("notice").textContent = message
@@ -524,6 +572,7 @@ function showNotice(message) {
 
 function showStarter() {
   selectedRun = undefined
+  lastRunSnapshot = undefined
   setReviewVisible(false)
   setMode("new")
   document.title = "New task · DAX"
@@ -531,20 +580,27 @@ function showStarter() {
 
 /* ---------- Loading and navigation ---------- */
 
-async function load({ quiet = false } = {}) {
-  if (loading) return
-  loading = true
+/**
+ * Loads the run history and the routed run. The latest call always wins: a
+ * newer navigation aborts the request in flight, and responses that arrive
+ * after a newer call started are discarded. A background poll never preempts
+ * a request that is already running.
+ */
+async function load({ background = false } = {}) {
+  if (background && requests.busy) return
+  const request = requests.start()
+  const wanted = route
   const button = byId("refresh")
   const queueStatus = byId("queue-status")
   button.dataset.busy = "true"
   try {
-    let selected = route.fresh ? undefined : route.run
-    let overview
+    let selected = wanted.fresh ? undefined : wanted.run
     try {
-      overview = await read("/review/runs")
+      const overview = await read("/review/runs", request.signal)
+      if (!request.isCurrent()) return
       const pending = overview.activeRuns.filter((run) => run.status === "waiting_approval")
       const active = overview.activeRuns.filter((run) => run.status !== "waiting_approval")
-      if (!route.fresh) selected ??= pending[0]?.runId ?? active[0]?.runId ?? overview.recentRuns[0]?.runId
+      if (!wanted.fresh) selected ??= pending[0]?.runId ?? active[0]?.runId ?? overview.recentRuns[0]?.runId
       const total = overview.activeRuns.length + overview.recentRuns.length
       queueStatus.textContent = total
         ? pending.length
@@ -557,20 +613,23 @@ async function load({ quiet = false } = {}) {
         ["In progress", active],
         ["Recent", overview.recentRuns],
       ]
-    } catch {
+    } catch (error) {
+      if (!request.isCurrent() || error?.name === "AbortError") return
       queueStatus.textContent = "Could not load worker runs."
       queueStatus.dataset.quiet = "false"
       queueGroups = []
-      if (!selected && !route.fresh) throw new Error("Could not load the review workspace. Refresh to try again.")
+      if (!selected && !wanted.fresh)
+        throw new Error("Could not load the review workspace. Refresh to try again.", { cause: error })
     }
     if (!selected) {
-      renderQueue()
+      syncQueue()
       showStarter()
       return
     }
-    const run = await read("/review/runs/" + encodeURIComponent(selected))
+    const run = await read("/review/runs/" + encodeURIComponent(selected), request.signal)
+    if (!request.isCurrent()) return
     if (run.kind !== "worker_review") {
-      renderQueue()
+      syncQueue()
       showNotice(
         run.kind === "not_worker"
           ? "This run is not a worker run."
@@ -578,27 +637,47 @@ async function load({ quiet = false } = {}) {
       )
       return
     }
-    renderRun(run)
-    renderQueue()
+    const snapshot = JSON.stringify(run)
+    const sameRun = selectedRun?.runId === run.runId && conversation.dataset.mode === "run"
+    if (!sameRun) {
+      renderRun(run)
+      for (const element of document.querySelectorAll(".conversation-scroll, .review-scroll")) element.scrollTop = 0
+    } else if (snapshot !== lastRunSnapshot) {
+      preservingPlace(() => renderRun(run))
+    }
+    lastRunSnapshot = snapshot
+    syncQueue()
   } catch (error) {
-    renderQueue()
-    if (!quiet || !selectedRun) showNotice(error.message)
+    if (!request.isCurrent() || error?.name === "AbortError") return
+    syncQueue()
+    if (!background || !selectedRun) showNotice(error.message)
   } finally {
-    loading = false
-    delete button.dataset.busy
+    request.finish()
+    if (!requests.busy) delete button.dataset.busy
   }
+}
+
+/** Re-renders the history only when its content changed, so focus and scroll stay put. */
+function syncQueue() {
+  const snapshot = JSON.stringify(queueGroups)
+  if (snapshot === lastQueueSnapshot) {
+    markCurrent()
+    return
+  }
+  lastQueueSnapshot = snapshot
+  preservingPlace(renderQueue)
 }
 
 function navigate(search, { focusComposer = false } = {}) {
   const url = "/review" + (search ? "?" + search : "")
   if (location.pathname + location.search !== url) history.pushState(null, "", url)
   route = readRoute()
+  markCurrent()
   if (narrowScreen.matches) setRail(false)
   if (route.fresh) {
-    renderQueue()
     showStarter()
-    if (focusComposer) byId("quick-intent").focus()
-    load({ quiet: true })
+    if (focusComposer) quickIntent.focus()
+    load()
     return
   }
   focusPane("task")
@@ -804,9 +883,14 @@ const taskPane = byId("task-pane-button")
 const reviewPane = byId("review-pane-button")
 
 function setRail(open) {
+  const sidebar = byId("run-sidebar")
+  const hadFocus = sidebar.contains(document.activeElement)
   workspace.dataset.rail = open ? "open" : "closed"
   runToggle.setAttribute("aria-expanded", String(open))
   runToggle.setAttribute("aria-label", open ? "Hide run history" : "Show run history")
+  // A closed rail is not rendered, so focus inside it would fall back to the
+  // page body. Hand it to the toggle that reopens the rail.
+  if (!open && hadFocus) runToggle.focus({ preventScroll: true })
 }
 
 function focusPane(pane) {
@@ -833,7 +917,11 @@ runToggle.addEventListener("click", () => {
   setRail(open)
   if (open && narrowScreen.matches) byId("run-filter").focus()
 })
-byId("rail-scrim").addEventListener("click", () => setRail(false))
+byId("rail-scrim").addEventListener("click", () => {
+  // Pressing the scrim moves focus to the page body before this runs.
+  setRail(false)
+  runToggle.focus({ preventScroll: true })
+})
 narrowScreen.addEventListener("change", syncRail)
 taskPane.addEventListener("click", () => focusPane("task"))
 reviewPane.addEventListener("click", () => focusPane("review"))
@@ -980,8 +1068,8 @@ document.addEventListener("keydown", (event) => {
 })
 
 setInterval(() => {
-  if (document.hidden || taskDialog.open || loading) return
-  if (activeStatuses.has(selectedRun?.status)) load({ quiet: true })
+  if (document.hidden || taskDialog.open) return
+  if (activeStatuses.has(selectedRun?.status)) load({ background: true })
 }, 5_000)
 
 syncComposer()
