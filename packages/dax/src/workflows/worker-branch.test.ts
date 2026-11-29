@@ -16,7 +16,13 @@ import { Instance } from "@/project/instance"
 import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { writeContractIfNotStarted } from "@/execution/contract-guardian"
 import { appendEventOnly, createEventAuthorityRun, transitionEventAuthority } from "@/state/events/event-transitions"
-import { branchResultLines, createWorkerBranch, defaultBranchName, WorkerBranchRefusal } from "@/worker/worker-branch"
+import {
+  branchResultLines,
+  createWorkerBranch,
+  defaultBranchName,
+  listWorkerBranches,
+  WorkerBranchRefusal,
+} from "@/worker/worker-branch"
 
 /**
  * `dax worker branch` against real repositories and real worker_run records:
@@ -195,6 +201,78 @@ async function refusal(promise: Promise<unknown>): Promise<WorkerBranchRefusal> 
 
 const pins = (repo: string, runId: string) =>
   git(repo, "for-each-ref", "--format=%(refname)", `refs/dax/runs/${runId}/`)
+
+describe("dax worker branch --list", () => {
+  test("finds custom and renamed branches without touching refs, checkout, or pins", async () => {
+    const { repo, run, snapshot } = await workerRun()
+    const list = () => inProject(() => listWorkerBranches(run.runId))
+    const originalPins = pins(repo, run.runId)
+    expect((await list()).branches).toEqual([])
+    expect(pins(repo, run.runId)).toBe(originalPins)
+
+    const { commit } = await branch(run.runId, "review/custom")
+    git(repo, "branch", "-m", "review/custom", "review/renamed")
+    git(repo, "branch", "review/café", commit)
+    git(repo, "symbolic-ref", "refs/heads/review/link", "refs/heads/review/renamed")
+    git(repo, "update-ref", "refs/remotes/origin/review", commit)
+    git(repo, "tag", "dax-review", commit)
+    userWorkInProgress(repo)
+    const checkout = checkoutState(repo)
+    const refs = git(repo, "for-each-ref")
+
+    // Exercise the public command from a separate CLI process, with JSON output.
+    const entry = path.resolve(import.meta.dir, "../index.ts")
+    const child = Bun.spawn([process.execPath, entry, "worker", "branch", run.runId, "--list", "--json"], {
+      cwd: workspace,
+      env: { ...process.env, DAX_DISABLE_RUN_NOTICE: "1" },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    if (code !== 0) throw new Error(stderr || stdout)
+    expect(JSON.parse(stdout)).toEqual({
+      runId: run.runId,
+      repoPath: repo,
+      ...snapshot,
+      branches: [
+        { branch: "review/café", commit },
+        { branch: "review/renamed", commit },
+      ],
+    })
+    expect(git(repo, "for-each-ref")).toBe(refs)
+    expect(checkoutState(repo)).toEqual(checkout)
+    expect(pins(repo, run.runId)).toBe("")
+  })
+
+  test("checks the original tree, only parent, and both trailers at the current local tip", async () => {
+    const { repo, run, snapshot, approvalId } = await workerRun()
+    const message = `Change\n\nDAX-Run: ${run.runId}\nDAX-Approval: ${approvalId}`
+    const { branch: reviewed, commit } = await branch(run.runId)
+    const wrongApproval = git(repo, "commit-tree", snapshot.tree, "-p", snapshot.baseCommit, "-m", message + "-other")
+    const missingTrailers = git(repo, "commit-tree", snapshot.tree, "-p", snapshot.baseCommit, "-m", "Manual commit")
+    const wrongParent = git(repo, "commit-tree", snapshot.tree, "-p", commit, "-m", message)
+    const baseTree = git(repo, "rev-parse", `${snapshot.baseCommit}^{tree}`)
+    const wrongTree = git(repo, "commit-tree", baseTree, "-p", snapshot.baseCommit, "-m", message)
+    git(repo, "branch", "wrong-approval", wrongApproval)
+    git(repo, "branch", "manual", missingTrailers)
+    git(repo, "branch", "wrong-tree", wrongTree)
+    git(repo, "update-ref", `refs/heads/${reviewed}`, wrongParent, commit)
+    git(repo, "replace", missingTrailers, commit)
+
+    expect((await inProject(() => listWorkerBranches(run.runId))).branches).toEqual([])
+  })
+
+  test("refuses runs without an approved patch and preserves their pins", async () => {
+    const { repo, run } = await workerRun("pending")
+    const originalPins = pins(repo, run.runId)
+    expect((await refusal(inProject(() => listWorkerBranches(run.runId)))).code).toBe("not_approved")
+    expect(pins(repo, run.runId)).toBe(originalPins)
+  })
+})
 
 describe("dax worker branch", () => {
   test("creates a branch holding exactly the pinned base and reviewed tree, and leaves the checkout alone", async () => {

@@ -459,18 +459,31 @@ export const WorkerCommand = cmd({
       )
       .command(
         "branch <run>",
-        "create a local branch holding an approved worker run's reviewed change",
+        "create or list local branches holding an approved worker run's reviewed change",
         (y: Argv) =>
           y
             .positional("run", { describe: "run id of an approved worker run", type: "string", demandOption: true })
             .option("name", { describe: "branch name (default: dax/<short run id>-<task>)", type: "string" })
+            .option("list", { describe: "list local branch tips holding the approved change", type: "boolean" })
+            .conflicts("list", "name")
             .option("json", { describe: "output machine-readable JSON", type: "boolean", default: false }),
         async (args) => {
           await bootstrap(process.cwd(), async () => {
-            const { branchResultLines, createWorkerBranch, WorkerBranchRefusal } = await import(
+            const { branchResultLines, createWorkerBranch, listWorkerBranches, WorkerBranchRefusal } = await import(
               "../../worker/worker-branch"
             )
             try {
+              if (args.list) {
+                const result = await listWorkerBranches(String(args.run))
+                if (args.json) {
+                  process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+                } else if (result.branches.length === 0) {
+                  UI.println(`No local branch tip holds the reviewed change for ${result.runId}.`)
+                } else {
+                  for (const { branch, commit } of result.branches) UI.println(`${branch}\t${commit}`)
+                }
+                return
+              }
               const result = await createWorkerBranch({
                 runId: String(args.run),
                 name: typeof args.name === "string" ? args.name : undefined,

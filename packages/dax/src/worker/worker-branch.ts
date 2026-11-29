@@ -61,23 +61,30 @@ export type WorkerBranchResult = {
   pinWarning?: string
 }
 
-async function git(repoPath: string, args: string[], stdin?: string) {
+type GitOptions = { env?: Record<string, string>; strictUtf8?: boolean }
+
+async function git(repoPath: string, args: string[], stdin?: string, options?: GitOptions) {
   const proc = Bun.spawn(["git", "-C", repoPath, ...args], {
-    env: hostGitEnv(),
+    env: options?.env ?? hostGitEnv(),
     stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
     stdout: "pipe",
     stderr: "pipe",
   })
   const [exitCode, stdout, stderr] = await Promise.all([
     proc.exited,
-    new Response(proc.stdout).text(),
+    new Response(proc.stdout).arrayBuffer(),
     new Response(proc.stderr).text(),
   ])
-  return { exitCode, stdout: stdout.trim(), stderr: stderr.trim() }
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: exitCode === 0 && options?.strictUtf8 }).decode(stdout)
+    return { exitCode, stdout: decoded.trim(), stderr: stderr.trim() }
+  } catch {
+    throw new WorkerBranchRefusal("git_failed", `git ${args[0]} returned a ref name that is not valid UTF-8.`)
+  }
 }
 
-async function gitOrRefuse(repoPath: string, args: string[], stdin?: string) {
-  const result = await git(repoPath, args, stdin)
+async function gitOrRefuse(repoPath: string, args: string[], stdin?: string, options?: GitOptions) {
+  const result = await git(repoPath, args, stdin, options)
   if (result.exitCode !== 0) {
     throw new WorkerBranchRefusal("git_failed", `git ${args[0]} failed: ${result.stderr || "no output"}`)
   }
@@ -186,8 +193,7 @@ async function releasePins(repoPath: string, runId: string, snapshot: ApprovalSn
   }
 }
 
-export async function createWorkerBranch(input: { runId: string; name?: string }): Promise<WorkerBranchResult> {
-  const { runId } = input
+async function approvedWorkerChange(runId: string) {
   const contract = await RunFactory.getContract(runId)
   if (!contract) throw new WorkerBranchRefusal("run_not_found", `No run ${runId} in this project.`)
   if (contract.workflowClass !== "worker_run" || !contract.repoPath) {
@@ -197,7 +203,64 @@ export async function createWorkerBranch(input: { runId: string; name?: string }
   const events = await readRunEvents(runId)
   if (events.length === 0)
     throw new WorkerBranchRefusal("run_not_found", `Run ${runId} has no event log in this project.`)
-  const { snapshot, approvalId } = reviewRecord(runId, events)
+  return { repoPath, contract, ...reviewRecord(runId, events) }
+}
+
+/** Find local branch tips with the exact reviewed commit shape and both DAX trailers. */
+export async function listWorkerBranches(runId: string) {
+  const { repoPath, snapshot, approvalId } = await approvedWorkerChange(runId)
+  const env = {
+    ...hostGitEnv(),
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_ALLOW_PROTOCOL: "",
+  }
+  const refs = await gitOrRefuse(
+    repoPath,
+    [
+      "for-each-ref",
+      "--sort=refname",
+      "--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)%00%(tree)",
+      "refs/heads/",
+    ],
+    undefined,
+    { env, strictUtf8: true },
+  )
+  const branches: { branch: string; commit: string }[] = []
+  const checked = new Map<string, boolean>()
+  for (const ref of refs.split("\n")) {
+    const [name, symbolicTarget, commit, objectType, tree] = ref.split("\0")
+    if (!name.startsWith("refs/heads/") || symbolicTarget || objectType !== "commit" || tree !== snapshot.tree) continue
+
+    let matches = checked.get(commit)
+    if (matches === undefined) {
+      // Read the original object. Revision walks can be altered by shallow boundaries or grafts.
+      const raw = await gitOrRefuse(repoPath, ["cat-file", "commit", commit], undefined, { env })
+      const messageStart = raw.indexOf("\n\n")
+      const headers = raw.slice(0, messageStart).split("\n")
+      const parents = headers.filter((line) => line.startsWith("parent "))
+      const trailers = raw.slice(raw.lastIndexOf("\n\n") + 2).split("\n")
+      const runTrailers = trailers.filter((line) => line.startsWith("DAX-Run:"))
+      const approvalTrailers = trailers.filter((line) => line.startsWith("DAX-Approval:"))
+      matches =
+        messageStart >= 0 &&
+        headers[0] === `tree ${snapshot.tree}` &&
+        parents.length === 1 &&
+        parents[0] === `parent ${snapshot.baseCommit}` &&
+        runTrailers.length === 1 &&
+        runTrailers[0] === `DAX-Run: ${runId}` &&
+        approvalTrailers.length === 1 &&
+        approvalTrailers[0] === `DAX-Approval: ${approvalId}`
+      checked.set(commit, matches)
+    }
+    if (matches) branches.push({ branch: name.slice("refs/heads/".length), commit })
+  }
+  return { runId, repoPath, ...snapshot, branches }
+}
+
+export async function createWorkerBranch(input: { runId: string; name?: string }): Promise<WorkerBranchResult> {
+  const { runId } = input
+  const { repoPath, contract, snapshot, approvalId } = await approvedWorkerChange(runId)
 
   const branch = input.name ?? defaultBranchName(runId, contract.intent)
   const valid = await git(repoPath, ["check-ref-format", "--branch", branch])
