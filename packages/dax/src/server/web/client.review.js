@@ -207,6 +207,10 @@ function matchesStatusFilter(item) {
 
 function setRunFilter(filter) {
   runFilter = filter
+  if (filter !== "all") {
+    byId("run-filters").hidden = false
+    byId("filter-toggle").setAttribute("aria-expanded", "true")
+  }
   for (const button of document.querySelectorAll("[data-filter]")) {
     button.setAttribute("aria-pressed", String(button.dataset.filter === filter))
   }
@@ -228,45 +232,32 @@ function syncRailCurrent() {
   }
 }
 
-/** Cards beside the start screen for runs that need attention. */
+/** Suggestion cards under the start greeting: the runs that are waiting on the reader. */
 function renderHome() {
   const cards = byId("home-cards")
   cards.replaceChildren()
-  const sections = [
-    ["Waiting for review", queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []],
-    ["In progress", queueGroups.find(([title]) => title === "In progress")?.[1] ?? []],
-  ]
-  for (const [title, items] of sections) {
-    if (!items.length) continue
-    const section = node("section", undefined, "home-section")
-    section.append(node("h3", title))
-    const grid = node("div", undefined, "home-grid")
-    for (const item of items.slice(0, 6)) {
-      const card = node("a", undefined, "home-card")
-      card.href = "/review?" + new URLSearchParams({ run: item.runId })
-      card.dataset.runId = item.runId
-      card.dataset.focusKey = `home:${item.runId}`
-      card.dataset.tone = statusTone(item.status)
-      const dot = node("span", undefined, "status-dot")
-      dot.setAttribute("aria-hidden", "true")
-      const text = node("span")
-      const meta = node("span", undefined, "home-card-meta")
-      meta.append(`${statusLabel(item.status)} · `, when(item.updatedAt))
-      text.append(node("span", item.title || item.runId, "home-card-title"), meta)
-      card.append(dot, text)
-      grid.append(card)
-    }
-    section.append(grid)
-    cards.append(section)
+  const waiting = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
+  const active = queueGroups.find(([title]) => title === "In progress")?.[1] ?? []
+  const items = [...waiting, ...active].slice(0, 3)
+  if (!items.length) return
+  cards.append(node("h3", "Pick up where you left off", "home-label"))
+  const grid = node("div", undefined, "home-grid")
+  for (const item of items) {
+    const card = node("a", undefined, "home-card")
+    card.href = "/review?" + new URLSearchParams({ run: item.runId })
+    card.dataset.runId = item.runId
+    card.dataset.focusKey = `home:${item.runId}`
+    card.dataset.tone = statusTone(item.status)
+    const meta = node("span", undefined, "home-card-meta")
+    const dot = node("span", undefined, "status-dot")
+    dot.setAttribute("aria-hidden", "true")
+    const label = node("span")
+    label.append(`${statusLabel(item.status)} · `, when(item.updatedAt))
+    meta.append(dot, label)
+    card.append(node("span", item.title || item.runId, "home-card-title"), meta)
+    grid.append(card)
   }
-  syncHome()
-}
-
-function syncHome() {
-  const show = conversation.dataset.mode === "new" && byId("home-cards").childElementCount > 0
-  byId("home-panel").hidden = !show
-  if (show) workspace.dataset.home = "visible"
-  else delete workspace.dataset.home
+  cards.append(grid)
 }
 
 /** The highlighted run follows the requested route immediately, before its data arrives. */
@@ -602,6 +593,7 @@ function renderActivity(run) {
     list.append(item)
   }
 
+  renderWorked(run)
   const events = run.activity.filter(({ eventType }) => Object.hasOwn(eventLabels, eventType))
   const log = byId("event-log")
   log.hidden = events.length === 0
@@ -617,6 +609,32 @@ function renderActivity(run) {
     entry.append(node("span", eventLabels[eventType]), time)
     timeline.append(entry)
   }
+}
+
+let workedOpen
+let workedRunId
+
+/** "Worked for 3 min" summary over the steps, open while the run is active. */
+function renderWorked(run) {
+  const details = byId("worked")
+  const active = activeStatuses.has(run.status)
+  const times = run.activity.map(({ occurredAt }) => Date.parse(occurredAt)).filter(Number.isFinite)
+  const start = times.length ? Math.min(...times) : Date.parse(run.createdAt)
+  const end = active ? Date.now() : times.length ? Math.max(...times) : start
+  const span = Number.isFinite(start) && end >= start ? end - start : 0
+  const length = span >= 1000 ? formatDuration(span) : ""
+  const label = active
+    ? `Working${length ? ` for ${length}` : ""}`
+    : run.status === "failed"
+      ? `Stopped${length ? ` after ${length}` : ""}`
+      : `Worked${length ? ` for ${length}` : ""}`
+  byId("worked-label").textContent = label
+  details.dataset.active = String(active)
+  if (workedRunId !== run.runId) {
+    workedRunId = run.runId
+    workedOpen = undefined
+  }
+  details.open = workedOpen ?? active
 }
 
 /** A compact summary of the saved patch in the thread; it opens the diff. */
@@ -663,8 +681,7 @@ function setMode(mode) {
   byId("review").hidden = mode !== "run"
   byId("notice").hidden = mode !== "notice"
   byId("project-page").hidden = mode !== "project"
-  byId("templates").hidden = mode !== "new"
-  syncHome()
+  setTemplateMenu(false)
   syncRailCurrent()
 }
 
@@ -764,6 +781,7 @@ const shortcuts = [
   ["Enter", "Start the task in the composer"],
   ["Shift Enter", "New line in the composer"],
   ["Esc", "Close a menu, editor, or the history panel"],
+  [isMac ? "⌥ 1 2 3" : "Alt 1 2 3", "Switch review tabs: Changes, Checks, Approval"],
   ["?", "Show keyboard shortcuts"],
   ["← →", "Resize the review panel (divider focused)"],
 ]
@@ -1092,7 +1110,7 @@ function syncComposer() {
   const hint = byId("composer-hint")
   if (startingTask) hint.textContent = "Starting…"
   else if (blocker) hint.textContent = ""
-  else if (missing.includes("paths") || missing.includes("checks")) hint.textContent = "Add paths and checks below"
+  else if (missing.includes("paths") || missing.includes("checks")) hint.textContent = "Add paths and checks"
   else if (missing.includes("model")) hint.textContent = "Choose a model"
   else hint.textContent = "Enter to start"
   const state = byId("launch-state")
@@ -1242,7 +1260,19 @@ function renderTemplates() {
   }
 }
 
+function setTemplateMenu(open) {
+  const menu = byId("templates")
+  if (!menu || menu.hidden === !open) return
+  menu.hidden = !open
+  byId("template-toggle").setAttribute("aria-expanded", String(open))
+  if (open) {
+    closeScope({ focusTrigger: false })
+    menu.querySelector(".template-card")?.focus()
+  }
+}
+
 function applyTemplate(template) {
+  setTemplateMenu(false)
   quickIntent.value = template.task
   scope.paths = [...template.paths]
   scope.checks = [...template.checks]
@@ -1841,6 +1871,43 @@ try {
 } catch {
   // Wrapping stays off without storage.
 }
+byId("template-toggle").addEventListener("click", () => setTemplateMenu(byId("templates").hidden))
+byId("templates").addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault()
+    event.stopPropagation()
+    setTemplateMenu(false)
+    byId("template-toggle").focus()
+  }
+})
+document.addEventListener("pointerdown", (event) => {
+  if (byId("templates").hidden) return
+  if (event.target.closest?.("#templates, #template-toggle")) return
+  setTemplateMenu(false)
+})
+byId("worked").addEventListener("toggle", (event) => {
+  workedOpen = event.currentTarget.open
+})
+byId("filter-toggle").addEventListener("click", () => {
+  const filters = byId("run-filters")
+  const open = filters.hidden
+  filters.hidden = !open
+  byId("filter-toggle").setAttribute("aria-expanded", String(open))
+  if (!open && runFilter !== "all") setRunFilter("all")
+})
+document.addEventListener("keydown", (event) => {
+  if (!event.altKey || event.metaKey || event.ctrlKey || palette.open) return
+  const view = { Digit1: "changes", Digit2: "checks", Digit3: "approval" }[event.code]
+  if (!view || byId("review-panel").hidden) return
+  event.preventDefault()
+  openReview(view)
+})
+for (const key of document.querySelectorAll(".tab-key")) {
+  key.textContent = key.textContent.replace("⌥", isMac ? "⌥" : "Alt+")
+  const button = key.closest("button")
+  if (button) button.title = `Shortcut: ${key.textContent}`
+}
+
 renderTemplates()
 syncRailCurrent()
 syncComposer()

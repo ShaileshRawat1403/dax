@@ -110,6 +110,11 @@
       <symbol id="i-sparkle" viewBox="0 0 16 16">
         <path d="M8 2.25 9.3 6.7 13.75 8 9.3 9.3 8 13.75 6.7 9.3 2.25 8 6.7 6.7Z" />
       </symbol>
+      <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.75 4.5h10.5M4.75 8h6.5M6.75 11.5h2.5" /></symbol>
+      <symbol id="i-laptop" viewBox="0 0 16 16">
+        <rect x="3" y="3.75" width="10" height="6.75" rx="1.25" />
+        <path d="M1.75 12.75h12.5" />
+      </symbol>
       <symbol id="i-wrap" viewBox="0 0 16 16">
         <path d="M2.75 4h10.5M2.75 8h8.75a2 2 0 0 1 0 4H8.75m1.5-1.75L8.5 12l1.75 1.75M2.75 12h3" />
       </symbol>
@@ -191,6 +196,17 @@
         <div class="sidebar-head">
           <p id="project-name" class="project-name">DAX</p>
           <button
+            id="filter-toggle"
+            class="icon-button"
+            type="button"
+            aria-controls="run-filters"
+            aria-expanded="false"
+            aria-label="Filter runs"
+            title="Filter runs"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>
+          </button>
+          <button
             id="search-toggle"
             class="icon-button"
             type="button"
@@ -217,7 +233,7 @@
             ><span id="review-count" class="badge"></span>
           </button>
         </div>
-        <div id="run-filters" class="filters" role="group" aria-label="Filter runs">
+        <div id="run-filters" class="filters" role="group" aria-label="Filter runs" hidden>
           <button type="button" data-filter="all" aria-pressed="true">All</button>
           <button type="button" data-filter="attention" aria-pressed="false">Needs review</button>
           <button type="button" data-filter="active" aria-pressed="false">Running</button>
@@ -268,6 +284,7 @@
               <section id="starter" class="starter" aria-labelledby="starter-title" hidden>
                 <span class="starter-mark" aria-hidden="true"></span>
                 <h2 id="starter-title">What should DAX build?</h2>
+                <div id="home-cards" class="home-cards"></div>
               </section>
               <section id="project-page" class="project-page" aria-labelledby="project-title" hidden>
                 <h2 id="project-title">Project</h2>
@@ -281,15 +298,17 @@
                   </button>
                 </div>
                 <div class="message from-dax">
-                  <p class="speaker"><span class="speaker-mark" aria-hidden="true"></span>DAX</p>
                   <section id="run-state" class="state-card" aria-label="Run status"></section>
                   <button id="diff-card" class="diff-card" type="button" hidden></button>
                   <section id="activity" class="activity" aria-labelledby="activity-title">
-                    <h3 id="activity-title" class="section-label">Progress</h3>
-                    <ol id="milestones" class="milestones"></ol>
-                    <details id="event-log" class="event-log">
-                      <summary>All events <span id="event-count"></span></summary>
-                      <ol id="activity-events"></ol>
+                    <h3 id="activity-title" class="visually-hidden">Progress</h3>
+                    <details id="worked" class="worked" open>
+                      <summary><span id="worked-label">Working</span></summary>
+                      <ol id="milestones" class="milestones"></ol>
+                      <details id="event-log" class="event-log">
+                        <summary>All events <span id="event-count"></span></summary>
+                        <ol id="activity-events"></ol>
+                      </details>
                     </details>
                   </section>
                 </div>
@@ -297,6 +316,17 @@
             </div>
           </div>
           <div class="composer-dock">
+            <div class="composer-context" role="group" aria-label="Task context">
+              <span class="context-tab" title="Each task runs in a separate copy of the repository"
+                ><svg class="icon" aria-hidden="true"><use href="#i-laptop" /></svg><span>Safe copy</span></span
+              >
+              <span class="context-tab muted" title="Repository"
+                ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+                ><span id="starter-project">This project</span></span
+              >
+              <span class="tray-spacer"></span>
+              <span id="launch-state" class="tray-state"></span>
+            </div>
             <form id="quick-task" class="composer" aria-labelledby="composer-label">
               <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
               <textarea
@@ -304,10 +334,47 @@
                 rows="1"
                 maxlength="20000"
                 required
-                placeholder="Describe a task for DAX"
+                placeholder="Ask DAX to do anything"
                 aria-describedby="composer-access"
               ></textarea>
               <div class="composer-bar">
+                <button
+                  id="template-toggle"
+                  class="icon-button plus"
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                  aria-controls="templates"
+                  aria-label="Start from a template"
+                  title="Start from a template"
+                >
+                  <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                </button>
+                <button
+                  id="paths-chip"
+                  class="tray-chip"
+                  type="button"
+                  data-scope="paths"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  aria-controls="scope-popover"
+                >
+                  <span class="chip-label">Paths</span><span id="paths-value" class="chip-value">Add</span>
+                  <svg class="icon caret" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                </button>
+                <button
+                  id="checks-chip"
+                  class="tray-chip"
+                  type="button"
+                  data-scope="checks"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  aria-controls="scope-popover"
+                >
+                  <span class="chip-label">Checks</span><span id="checks-value" class="chip-value">Add</span>
+                  <svg class="icon caret" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                </button>
+                <span id="composer-hint" class="composer-hint" aria-hidden="true"></span>
                 <label class="worker-pick">
                   <span class="visually-hidden">Worker</span>
                   <select id="quick-worker">
@@ -323,7 +390,6 @@
                   <select id="quick-model"></select>
                   <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
                 </label>
-                <span id="composer-hint" class="composer-hint" aria-hidden="true"></span>
                 <button
                   id="quick-submit"
                   type="submit"
@@ -336,38 +402,6 @@
                 </button>
               </div>
             </form>
-            <div class="composer-tray" role="group" aria-label="Task setup">
-              <span class="tray-chip static" title="Repository"
-                ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
-                ><span id="starter-project">This project</span></span
-              >
-              <button
-                id="paths-chip"
-                class="tray-chip"
-                type="button"
-                data-scope="paths"
-                aria-haspopup="dialog"
-                aria-expanded="false"
-                aria-controls="scope-popover"
-              >
-                <svg class="icon" aria-hidden="true"><use href="#i-path" /></svg><span class="chip-label">Paths</span
-                ><span id="paths-value" class="chip-value">Add</span>
-              </button>
-              <button
-                id="checks-chip"
-                class="tray-chip"
-                type="button"
-                data-scope="checks"
-                aria-haspopup="dialog"
-                aria-expanded="false"
-                aria-controls="scope-popover"
-              >
-                <svg class="icon" aria-hidden="true"><use href="#i-check-circle" /></svg
-                ><span class="chip-label">Checks</span><span id="checks-value" class="chip-value">Add</span>
-              </button>
-              <span class="tray-spacer"></span>
-              <span id="launch-state" class="tray-state"></span>
-            </div>
             <div id="scope-popover" class="popover" role="dialog" aria-labelledby="scope-title" hidden>
               <h3 id="scope-title">Allowed paths</h3>
               <p id="scope-hint" class="hint"></p>
@@ -379,14 +413,12 @@
                 <button id="scope-done" class="button primary" type="button">Done</button>
               </div>
             </div>
+            <section id="templates" class="templates popover" aria-labelledby="templates-title" hidden>
+              <h3 id="templates-title">Start from a template</h3>
+              <div id="template-cards" class="template-list"></div>
+            </section>
             <p id="launch-error" class="launch-error" role="alert" hidden></p>
             <p id="composer-access" class="composer-access" role="status"></p>
-            <section id="templates" class="templates" aria-labelledby="templates-title" hidden>
-              <h3 id="templates-title">
-                <svg class="icon" aria-hidden="true"><use href="#i-sparkle" /></svg>Start from a template
-              </h3>
-              <div id="template-cards" class="template-grid"></div>
-            </section>
           </div>
         </section>
 
@@ -406,13 +438,14 @@
             <h2 id="review-title" class="visually-hidden">Review</h2>
             <div class="tabs" role="group" aria-label="Review sections">
               <button type="button" data-view="changes" aria-pressed="true" aria-controls="changes">
-                Changes <span id="change-count" class="count"></span>
+                Changes <span id="change-count" class="count"></span><kbd class="tab-key" aria-hidden="true">⌥1</kbd>
               </button>
               <button type="button" data-view="checks" aria-pressed="false" aria-controls="checks">
-                Checks <span id="check-count" class="count"></span>
+                Checks <span id="check-count" class="count"></span><kbd class="tab-key" aria-hidden="true">⌥2</kbd>
               </button>
               <button type="button" data-view="approval" aria-pressed="false" aria-controls="approval">
-                Approval <span id="approval-dot" class="dot" hidden></span>
+                Approval <span id="approval-dot" class="dot" hidden></span
+                ><kbd class="tab-key" aria-hidden="true">⌥3</kbd>
               </button>
             </div>
             <div class="review-actions">
@@ -468,11 +501,6 @@
             <section id="checks" class="view" aria-label="Checks" hidden></section>
             <section id="approval" class="view" aria-label="Approval" hidden></section>
           </div>
-        </section>
-
-        <section id="home-panel" class="home-panel" aria-labelledby="home-title" hidden>
-          <h2 id="home-title" class="visually-hidden">Run queue</h2>
-          <div id="home-cards"></div>
         </section>
       </main>
     </div>
