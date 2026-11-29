@@ -835,6 +835,17 @@ select:focus-visible {
   gap: 26px;
   text-align: center;
 }
+#starter {
+  justify-items: start;
+  gap: 8px;
+  text-align: left;
+}
+#starter > p {
+  max-width: 48ch;
+}
+#starter > p:not(.visit-briefing) {
+  color: var(--text-2);
+}
 .starter-mark {
   width: 52px;
   height: 52px;
@@ -1139,47 +1150,74 @@ select:focus-visible {
 }
 
 /* ---------- Composer ---------- */
-.composer-dock {
+.workspace-composer {
   width: min(100%, 780px);
   margin: 0 auto;
   padding: 8px 32px 20px;
+  container-type: inline-size;
 }
 .composer-context {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 9px;
+  font-size: 13px;
+}
+.composer-modes {
+  display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
-  margin: 0 16px;
-  padding: 8px 10px 16px;
-  border-radius: 18px 18px 0 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
   background: var(--sidebar);
-  overflow: hidden;
 }
-.context-tab {
+.composer-modes a,
+.composer-skills {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-width: 0;
-  padding: 4px 9px;
+  min-height: 32px;
+  padding: 0 9px;
   border-radius: 9px;
-  color: var(--text);
-  font-size: 14px;
+  color: var(--text-2);
   white-space: nowrap;
 }
-.context-tab.muted {
+.composer-modes a:hover,
+.composer-skills:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.composer-modes a[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.composer-project {
+  display: flex;
+  flex: 1 1 88px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   color: var(--text-2);
 }
-.context-tab > span {
+.composer-project span {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.context-tab .icon {
-  width: 16px;
-  height: 16px;
+.composer-readonly {
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
 }
 .composer {
   position: relative;
   z-index: 1;
-  margin-top: -9px;
   display: grid;
   border-radius: var(--radius-xl);
   background: var(--surface);
@@ -1244,15 +1282,34 @@ select:focus-visible {
   color: var(--text);
 }
 .composer-hint {
-  flex: 1;
-  padding: 0 8px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin: 7px 3px 0;
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.composer-hint:empty {
+  display: none;
+}
+.task-scope {
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 10px;
+}
+.task-bar {
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px 9px;
+  border-top: 1px solid var(--line-strong);
+}
+.task-bar #quick-submit {
+  min-height: 36px;
+}
+#quick-task :is(.tray-chip, select):disabled,
+.composer textarea:disabled {
   color: var(--text-3);
-  font-size: 13px;
-  text-align: right;
+  opacity: 0.6;
+  cursor: default;
 }
 .send {
   display: grid;
@@ -2081,11 +2138,18 @@ button.file-row:hover {
   .conversation-content {
     padding: 8px 16px 18px;
   }
-  .composer-dock {
+  .workspace-composer {
     padding: 6px 12px 12px;
   }
   .composer-context {
-    margin: 0 10px;
+    column-gap: 6px;
+  }
+  .composer-modes a,
+  .composer-skills {
+    min-height: 40px;
+  }
+  .task-bar #quick-submit {
+    min-height: 40px;
   }
   .starter h2 {
     font-size: 26px;
@@ -2110,12 +2174,6 @@ button.file-row:hover {
 @media (max-width: 470px) {
   .task-columns {
     grid-template-columns: 1fr;
-  }
-  .composer-hint {
-    display: none;
-  }
-  .worker-pick {
-    margin-right: auto;
   }
   .state-actions {
     grid-column: 1 / -1;
@@ -2238,16 +2296,10 @@ button.file-row:hover {
 /* ---------- Composer tray and scope editor ---------- */
 .composer-dock {
   position: relative;
-  container-type: inline-size;
 }
-/* In a narrow thread column the tray keeps its chips and drops the label. */
+/* Keep the verification controls visible even in a narrow task pane. */
 @container (max-width: 560px) {
-  .tray-state,
-  .composer-hint {
-    display: none;
-  }
   .worker-pick {
-    margin-left: auto;
     min-width: 0;
   }
   .worker-pick select {
@@ -2259,13 +2311,12 @@ button.file-row:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex: none;
-  max-width: 200px;
-  height: 32px;
+  min-width: 0;
+  min-height: 38px;
   padding: 0 9px;
-  border: 0;
+  border: 1px solid var(--line-strong);
   border-radius: 9px;
-  background: transparent;
+  background: var(--hover);
   color: var(--text-2);
   font-size: 13px;
   white-space: nowrap;
@@ -2274,14 +2325,15 @@ button.file-row:hover {
   width: 15px;
   height: 15px;
 }
-button.tray-chip:hover,
+button.tray-chip:not(:disabled):hover,
 button.tray-chip[aria-expanded="true"] {
-  background: var(--hover);
+  background: var(--selected);
   color: var(--text);
 }
 .tray-chip .caret {
   width: 13px;
   height: 13px;
+  margin-inline-start: auto;
   color: var(--text-3);
 }
 .plus .icon {
@@ -2304,29 +2356,12 @@ button.tray-chip[aria-expanded="true"] {
 .tray-spacer {
   flex: 1;
 }
-.tray-state {
-  flex: none;
-  padding: 0 8px;
-  color: var(--text-3);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-.tray-state[data-tone="good"]::before {
-  content: "";
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
-  border-radius: 50%;
-  background: var(--good);
-  vertical-align: 1px;
-}
 .popover {
   position: absolute;
   z-index: 5;
-  left: 44px;
-  bottom: calc(100% - 30px);
-  width: min(380px, calc(100% - 64px));
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: min(380px, 100%);
   display: grid;
   gap: 8px;
   padding: 16px;
@@ -2531,9 +2566,6 @@ button.tray-chip[aria-expanded="true"] {
 .workspace-sections [aria-current="page"] {
   color: var(--text);
   background: var(--hover);
-}
-.conversation[data-mode="project"] .composer-dock {
-  display: none;
 }
 .section-heading {
   margin-block: 8px 22px;
@@ -2920,6 +2952,7 @@ button.tray-chip[aria-expanded="true"] {
   .send,
   .button.primary,
   .run-link[aria-current="page"],
+  .composer-modes a[aria-current="page"],
   .segmented button[aria-pressed="true"],
   .tabs button[aria-pressed="true"] {
     border: 1px solid CanvasText;
@@ -2956,13 +2989,6 @@ button.tray-chip[aria-expanded="true"] {
 .run-safeguards dd {
   margin: 0;
   overflow-wrap: anywhere;
-}
-
-.current-step {
-  grid-column: 1 / -1;
-  margin: 0;
-  font-size: 13px;
-  color: var(--accent-text);
 }
 
 /* Conversations share the workspace rail with governed runs. */
@@ -3129,12 +3155,6 @@ button.tray-chip[aria-expanded="true"] {
 }
 .chat-keys {
   margin-right: 8px;
-}
-.chat-dock {
-  padding-top: 10px;
-}
-.chat-dock .composer {
-  margin-top: 0;
 }
 
 @media (max-width: 759px) {

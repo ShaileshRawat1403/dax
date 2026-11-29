@@ -328,6 +328,9 @@
             <div class="thread-meta">
               <span id="repository" class="meta-item"></span>
               <time id="created" class="meta-item"></time>
+              <button id="run-new-task" class="icon-button" type="button" aria-label="New task" title="New task">
+                <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg>
+              </button>
               <button id="copy-run-id" class="icon-button" type="button" aria-label="Copy run ID" title="Copy run ID">
                 <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg
                 ><span class="visually-hidden">Run ID</span>
@@ -357,7 +360,7 @@
                 <div id="chat-empty" class="starter chat-empty">
                   <span class="starter-mark" aria-hidden="true"></span>
                   <h2>What’s on your mind?</h2>
-                  <p>Ask DAX a question or talk through a task.</p>
+                  <p>Ask a question or plan work in a text-only conversation.</p>
                 </div>
                 <div id="chat-messages"></div>
                 <p id="chat-progress" class="chat-progress" role="status" hidden></p>
@@ -367,8 +370,8 @@
                 <span class="visually-hidden">Loading workspace…</span>
               </div>
               <section id="starter" class="starter" aria-labelledby="starter-title" hidden>
-                <span class="starter-mark" aria-hidden="true"></span>
-                <h2 id="starter-title">What should DAX build?</h2>
+                <h2 id="starter-title" tabindex="-1">Start a governed task</h2>
+                <p>The worker runs in a separate checkout. Set the paths it may change and the checks DAX must run.</p>
                 <p id="visit-briefing" class="visit-briefing" hidden></p>
                 <div id="home-cards" class="home-cards"></div>
               </section>
@@ -412,140 +415,145 @@
               </article>
             </div>
           </div>
-          <div id="chat-dock" class="composer-dock chat-dock" hidden>
-            <form id="chat-form" class="composer" aria-label="Chat composer">
-              <label class="visually-hidden" for="chat-input">Message DAX</label>
-              <textarea
-                id="chat-input"
-                rows="1"
-                maxlength="20000"
-                required
-                placeholder="Message DAX"
-                aria-describedby="chat-access"
-              ></textarea>
-              <div class="composer-bar">
-                <span id="chat-model" class="chat-model"></span>
-                <span class="tray-spacer"></span>
-                <span class="chat-keys" aria-hidden="true">Enter to send</span>
-                <button
-                  id="chat-send"
-                  class="send"
-                  type="submit"
-                  aria-label="Send message"
-                  title="Send message (Enter)"
-                  disabled
-                >
-                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
-                </button>
-              </div>
-            </form>
-            <p id="chat-access" class="composer-access" role="status" hidden></p>
-            <p id="chat-failure" class="launch-error" role="alert" hidden></p>
-          </div>
-          <div id="task-dock" class="composer-dock">
-            <div class="composer-context" role="group" aria-label="Task context">
-              <span class="context-tab" title="Each task runs in a separate copy of the repository"
-                ><svg class="icon" aria-hidden="true"><use href="#i-laptop" /></svg><span>Safe copy</span></span
+          <div id="workspace-composer" class="workspace-composer" hidden>
+            <div class="composer-context">
+              <nav class="composer-modes" aria-label="Composer mode">
+                <a data-composer-route="" href="/review">Chat</a>
+                <a data-composer-route="new" href="/review?new">Governed task</a>
+              </nav>
+              <span class="composer-project" title="Repository">
+                <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>
+                <span id="starter-project">This project</span>
+              </span>
+              <span id="launch-state" class="composer-readonly" hidden>Read-only</span>
+              <a
+                class="composer-skills"
+                data-composer-route="section=plugins&amp;skills"
+                href="/review?section=plugins&amp;skills"
               >
-              <span class="context-tab muted" title="Repository"
-                ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
-                ><span id="starter-project">This project</span></span
-              >
-              <span class="tray-spacer"></span>
-              <span id="launch-state" class="tray-state"></span>
+                Skills
+              </a>
             </div>
-            <form id="quick-task" class="composer" aria-labelledby="composer-label">
-              <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
-              <textarea
-                id="quick-intent"
-                rows="1"
-                maxlength="20000"
-                required
-                placeholder="Describe the governed task"
-                aria-describedby="composer-access"
-              ></textarea>
-              <div class="composer-bar">
-                <button
-                  id="template-toggle"
-                  class="icon-button plus"
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded="false"
-                  aria-controls="templates"
-                  aria-label="Start from a template"
-                  title="Start from a template"
-                >
-                  <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
-                </button>
-                <button
-                  id="paths-chip"
-                  class="tray-chip"
-                  type="button"
-                  data-scope="paths"
-                  aria-haspopup="dialog"
-                  aria-expanded="false"
-                  aria-controls="scope-popover"
-                >
-                  <span class="chip-label">Paths</span><span id="paths-value" class="chip-value">Add</span>
-                  <svg class="icon caret" aria-hidden="true"><use href="#i-chevron-down" /></svg>
-                </button>
-                <button
-                  id="checks-chip"
-                  class="tray-chip"
-                  type="button"
-                  data-scope="checks"
-                  aria-haspopup="dialog"
-                  aria-expanded="false"
-                  aria-controls="scope-popover"
-                >
-                  <span class="chip-label">Checks</span><span id="checks-value" class="chip-value">Add</span>
-                  <svg class="icon caret" aria-hidden="true"><use href="#i-chevron-down" /></svg>
-                </button>
-                <span id="composer-hint" class="composer-hint" aria-hidden="true"></span>
-                <label class="worker-pick">
-                  <span class="visually-hidden">Worker</span>
-                  <select id="quick-worker">
-                    <option value="codex">Codex CLI</option>
-                    <option value="claude">Claude Code</option>
-                    <option value="antigravity">Antigravity CLI</option>
-                    <option value="gemini">Gemini CLI</option>
-                  </select>
-                  <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
-                </label>
-                <label id="model-pick" class="worker-pick" hidden>
-                  <span class="visually-hidden">Antigravity model</span>
-                  <select id="quick-model"></select>
-                  <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
-                </label>
-                <button
-                  id="quick-submit"
-                  type="submit"
-                  class="send"
-                  aria-label="Start governed task"
-                  title="Start task (Enter)"
-                  disabled
-                >
-                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
-                </button>
-              </div>
-            </form>
-            <div id="scope-popover" class="popover" role="dialog" aria-labelledby="scope-title" hidden>
-              <h3 id="scope-title">Allowed paths</h3>
-              <p id="scope-hint" class="hint"></p>
-              <label class="visually-hidden" for="scope-input">One per line</label>
-              <textarea id="scope-input" rows="4" aria-describedby="scope-hint"></textarea>
-              <div id="scope-recent" class="scope-recent"></div>
-              <div class="popover-foot">
-                <button id="scope-clear" class="text-button" type="button">Clear</button>
-                <button id="scope-done" class="button primary" type="button">Done</button>
-              </div>
+            <div id="chat-dock" class="composer-dock chat-dock" hidden>
+              <form id="chat-form" class="composer" aria-label="Chat composer">
+                <label class="visually-hidden" for="chat-input">Message DAX</label>
+                <textarea
+                  id="chat-input"
+                  rows="1"
+                  maxlength="20000"
+                  required
+                  placeholder="Message DAX"
+                  aria-describedby="chat-access"
+                ></textarea>
+                <div class="composer-bar">
+                  <span id="chat-model" class="chat-model"></span>
+                  <span class="tray-spacer"></span>
+                  <span class="chat-keys" aria-hidden="true">Enter to send</span>
+                  <button
+                    id="chat-send"
+                    class="send"
+                    type="submit"
+                    aria-label="Send message"
+                    title="Send message (Enter)"
+                    disabled
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                  </button>
+                </div>
+              </form>
+              <p id="chat-access" class="composer-access" role="status" hidden></p>
+              <p id="chat-failure" class="launch-error" role="alert" hidden></p>
             </div>
-            <section id="templates" class="templates popover" aria-labelledby="templates-title" hidden>
-              <h3 id="templates-title">Start from a template</h3>
-              <div id="template-cards" class="template-list"></div>
-            </section>
-            <p id="launch-error" class="launch-error" role="alert" hidden></p>
-            <p id="composer-access" class="composer-access" role="status"></p>
+            <div id="task-dock" class="composer-dock">
+              <form id="quick-task" class="composer" aria-labelledby="composer-label">
+                <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
+                <textarea
+                  id="quick-intent"
+                  rows="1"
+                  maxlength="20000"
+                  required
+                  placeholder="Describe the governed task"
+                  aria-describedby="composer-access composer-hint"
+                ></textarea>
+                <div class="task-scope" role="group" aria-label="Required safeguards">
+                  <button
+                    id="template-toggle"
+                    class="icon-button plus"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded="false"
+                    aria-controls="templates"
+                    aria-label="Start from a template"
+                    title="Start from a template"
+                  >
+                    <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg>
+                  </button>
+                  <button
+                    id="paths-chip"
+                    class="tray-chip"
+                    type="button"
+                    data-scope="paths"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="scope-popover"
+                  >
+                    <span class="chip-label">Paths</span><span id="paths-value" class="chip-value">Add</span>
+                    <svg class="icon caret" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </button>
+                  <button
+                    id="checks-chip"
+                    class="tray-chip"
+                    type="button"
+                    data-scope="checks"
+                    aria-haspopup="dialog"
+                    aria-expanded="false"
+                    aria-controls="scope-popover"
+                  >
+                    <span class="chip-label">Checks</span><span id="checks-value" class="chip-value">Add</span>
+                    <svg class="icon caret" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </button>
+                </div>
+                <div class="composer-bar task-bar">
+                  <label class="worker-pick">
+                    <span class="visually-hidden">Worker</span>
+                    <select id="quick-worker">
+                      <option value="codex">Codex CLI</option>
+                      <option value="claude">Claude Code</option>
+                      <option value="antigravity">Antigravity CLI</option>
+                      <option value="gemini">Gemini CLI</option>
+                    </select>
+                    <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </label>
+                  <label id="model-pick" class="worker-pick" hidden>
+                    <span class="visually-hidden">Antigravity model</span>
+                    <select id="quick-model"></select>
+                    <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                  </label>
+                  <span class="tray-spacer"></span>
+                  <button id="quick-submit" type="submit" class="button primary" disabled>
+                    Start run <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                  </button>
+                </div>
+              </form>
+              <div id="scope-popover" class="popover" role="dialog" aria-labelledby="scope-title" hidden>
+                <h3 id="scope-title">Allowed paths</h3>
+                <p id="scope-hint" class="hint"></p>
+                <label class="visually-hidden" for="scope-input">One per line</label>
+                <textarea id="scope-input" rows="4" aria-describedby="scope-hint"></textarea>
+                <div id="scope-recent" class="scope-recent"></div>
+                <div class="popover-foot">
+                  <button id="scope-clear" class="text-button" type="button">Clear</button>
+                  <button id="scope-done" class="button primary" type="button">Done</button>
+                </div>
+              </div>
+              <section id="templates" class="templates popover" aria-labelledby="templates-title" hidden>
+                <h3 id="templates-title">Start from a template</h3>
+                <div id="template-cards" class="template-list"></div>
+              </section>
+              <p id="launch-error" class="launch-error" role="alert" hidden></p>
+              <p id="composer-access" class="composer-access" role="status" hidden></p>
+              <p id="composer-hint" class="composer-hint"></p>
+            </div>
           </div>
         </section>
 

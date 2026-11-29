@@ -84,7 +84,14 @@ function readRoute() {
   const requestedSection = params.get("section")
   const section = Object.hasOwn(sections, requestedSection) ? requestedSection : undefined
   const chatId = params.get("chat") || undefined
-  return { run, fresh, section, chatId, chatScreen: !run && !fresh && !section && !params.has("runs") }
+  return {
+    run,
+    fresh,
+    section,
+    chatId,
+    skills: section === "plugins" && params.has("skills"),
+    chatScreen: !run && !fresh && !section && !params.has("runs"),
+  }
 }
 
 function setTitle(base) {
@@ -609,7 +616,8 @@ function renderRunState(run) {
   mark.setAttribute("aria-hidden", "true")
   const text = node("div", undefined, "state-text")
   text.append(node("h2", summary.title))
-  if (summary.detail) text.append(node("p", summary.detail, "state-detail"))
+  const detail = run.currentStep ?? summary.detail
+  if (detail) text.append(node("p", detail, "state-detail"))
   if (summary.code) text.append(node("p", summary.code, "state-code"))
   card.append(mark, text)
   const actions = node("div", undefined, "state-actions")
@@ -617,12 +625,14 @@ function renderRunState(run) {
     const open = node("button", undefined, "button" + (summary.tone === "attention" ? " primary" : ""))
     open.type = "button"
     open.dataset.focusKey = "state:open"
-    open.append(
-      node("span", run.status === "failed" && checkSummary(run.verification).failed ? "View checks" : "Open review"),
-    )
-    open.addEventListener("click", () =>
-      openReview(run.status === "failed" && checkSummary(run.verification).failed ? "checks" : "changes"),
-    )
+    const failedChecks = checkSummary(run.verification).failed > 0
+    const view = summary.approvalCommand ? "approval" : failedChecks || !run.patch ? "checks" : "changes"
+    open.textContent = {
+      approval: "Review approval",
+      checks: failedChecks ? "View failed checks" : "View checks",
+      changes: "View changes",
+    }[view]
+    open.addEventListener("click", () => openReview(view))
     actions.append(open)
   }
   if (summary.approvalCommand) {
@@ -630,9 +640,18 @@ function renderRunState(run) {
     copy.type = "button"
     copy.dataset.focusKey = "state:copy"
     copy.title = summary.approvalCommand
-    copy.append(icon("terminal"), node("span", "Copy CLI approval"))
+    copy.append(icon("terminal"), node("span", "Copy CLI command"))
     copy.addEventListener("click", () => copyText(summary.approvalCommand, copy))
     actions.append(copy)
+  }
+  if (run.error?.code === "run_interrupted") {
+    text.append(node("p", "Check for stranded runs from the DAX CLI.", "state-detail"))
+    const recovery = node("button", undefined, "button")
+    recovery.type = "button"
+    recovery.dataset.focusKey = "state:recover"
+    recovery.append(icon("terminal"), node("span", "Copy dax recover"))
+    recovery.addEventListener("click", () => copyText("dax recover", recovery))
+    actions.append(recovery)
   }
   if (actions.childElementCount) card.append(actions)
 }
@@ -753,7 +772,13 @@ function setMode(mode) {
   byId("chat-head").hidden = mode !== "chat"
   byId("chat-thread").hidden = mode !== "chat"
   byId("chat-dock").hidden = mode !== "chat"
-  byId("task-dock").hidden = mode === "chat" || mode === "project"
+  byId("task-dock").hidden = mode !== "new"
+  byId("workspace-composer").hidden = mode !== "chat" && mode !== "new"
+  for (const link of document.querySelectorAll(".composer-modes a")) {
+    if (mode === (link.dataset.composerRoute ? "new" : "chat")) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
+  }
+  if (mode !== "new") closeScope({ focusTrigger: false })
   if (mode !== "chat") {
     chat.close()
     chat.markCurrent()
@@ -836,7 +861,6 @@ function renderRun(run) {
   created.title = createdAt.title
   created.dateTime = run.createdAt
   renderRunState(run)
-  if (run.currentStep) byId("run-state").append(node("p", run.currentStep, "current-step"))
   renderSafeguards(run.safeguards)
   renderActivity(run)
 
@@ -1454,7 +1478,7 @@ function mcpCard(data) {
   return connections
 }
 
-function renderPlugins(data) {
+function renderPlugins(data, { focusSkills }) {
   const body = byId("project-body")
 
   const skills = projectCard("Skills", "list")
@@ -1509,6 +1533,11 @@ function renderPlugins(data) {
     skills.append(search, empty, ...entries.map(({ details }) => details))
   }
   body.append(mcpCard(data), skills, overview)
+  if (focusSkills) {
+    const heading = skills.querySelector("h3")
+    heading.tabIndex = -1
+    heading.focus()
+  }
 }
 
 function renderAccount({ access, operator, model }) {
@@ -1716,7 +1745,7 @@ async function load({ background = false } = {}) {
           if (!request.isCurrent()) return
         }
         if (section === "project") renderProjects(data)
-        if (section === "plugins") renderPlugins(data)
+        if (section === "plugins") renderPlugins(data, { focusSkills: wanted.skills })
         if (section === "account") renderAccount(data)
         status.hidden = true
       } catch (error) {
@@ -1726,6 +1755,7 @@ async function load({ background = false } = {}) {
           byId("project-body").append(mcpCard({ readOnly: true }))
           status.textContent = "Plugin inventory is available when the local server is authenticated."
         } else status.textContent = error.message
+        if (wanted.skills) byId("project-title").focus()
       }
       return
     }
@@ -1784,7 +1814,7 @@ function navigate(search, { focusComposer = false, focusChat = false } = {}) {
   if (narrowScreen.matches) setRail(false)
   if (route.fresh) {
     showStarter()
-    if (focusComposer) quickIntent.focus()
+    if (focusComposer) (quickIntent.disabled ? byId("starter-title") : quickIntent).focus()
     load()
     return
   }
@@ -1815,6 +1845,7 @@ async function loadProject() {
   const starterProject = byId("starter-project")
   starterProject.textContent = name || "This project"
   starterProject.parentElement.title = project?.repository ?? "Repository"
+  byId("launch-state").hidden = !project || project.canStartRuns
   if (project?.repository && visitRepository !== project.repository) {
     visitRepository = project.repository
     previousVisit = undefined
@@ -1901,7 +1932,7 @@ function missingForLaunch() {
 }
 
 function summarizeScope(values) {
-  if (values.length === 0) return "Add"
+  if (values.length === 0) return "Required"
   return values.length === 1 ? values[0] : `${values[0]} +${values.length - 1}`
 }
 
@@ -1918,18 +1949,26 @@ function syncComposer() {
     chip.title = values.length ? values.join("\n") : `Add ${scopeCopy[mode].noun}s`
     chip.setAttribute("aria-label", `${scopeCopy[mode].title}: ${values.length ? values.join(", ") : "none yet"}. Edit`)
   }
+  const blocked = !projectLoaded || Boolean(blocker)
+  for (const control of ["quick-intent", "template-toggle", "paths-chip", "checks-chip", "quick-worker", "quick-model"])
+    byId(control).disabled = blocked || startingTask
   const missing = missingForLaunch()
-  quickSubmit.disabled = !projectLoaded || Boolean(blocker) || startingTask || missing.includes("task")
+  quickSubmit.disabled = blocked || startingTask || missing.length > 0
   const hint = byId("composer-hint")
   if (startingTask) hint.textContent = "Starting…"
-  else if (blocker) hint.textContent = ""
-  else if (missing.includes("paths") || missing.includes("checks")) hint.textContent = "Add paths and checks"
-  else if (missing.includes("model")) hint.textContent = "Choose a model"
-  else hint.textContent = "Enter to start"
-  const state = byId("launch-state")
-  state.textContent = !projectLoaded ? "" : blocker ? "Read-only" : "Governed run"
-  state.dataset.tone = blocker ? "neutral" : "good"
-  byId("quick-task").dataset.blocked = blocker ? "true" : "false"
+  else if (blocked) hint.textContent = ""
+  else {
+    const labels = {
+      task: "a task description",
+      paths: "allowed paths",
+      checks: "verification checks",
+      model: "a model",
+    }
+    const required = missing.map((field) => labels[field])
+    hint.textContent = required.length
+      ? `Add ${new Intl.ListFormat("en").format(required)} to start.`
+      : "Enter to start"
+  }
 }
 
 function growComposer() {
@@ -2137,11 +2176,7 @@ quickIntent.addEventListener("input", () => {
 quickIntent.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.ctrlKey || event.isComposing) return
   event.preventDefault()
-  if (!quickSubmit.disabled) byId("quick-task").requestSubmit()
-})
-byId("quick-task").addEventListener("submit", (event) => {
-  event.preventDefault()
-  if (quickSubmit.disabled) return
+  if (quickIntent.disabled || !quickIntent.value.trim()) return
   const missing = missingForLaunch()
   if (missing.includes("paths") || missing.includes("checks")) {
     openScope(missing.includes("paths") ? "paths" : "checks", { reason: true })
@@ -2152,7 +2187,11 @@ byId("quick-task").addEventListener("submit", (event) => {
     quickModel.focus()
     return
   }
-  launchTask()
+  byId("quick-task").requestSubmit()
+})
+byId("quick-task").addEventListener("submit", (event) => {
+  event.preventDefault()
+  if (!quickSubmit.disabled) launchTask()
 })
 quickWorker.addEventListener("change", () => {
   showLaunchError("")
@@ -2385,7 +2424,17 @@ byId("refresh").addEventListener("click", () => {
   load()
 })
 byId("new-chat").addEventListener("click", () => chat.create())
-byId("new-task").addEventListener("click", () => navigate("new", { focusComposer: true }))
+for (const id of ["new-task", "run-new-task"])
+  byId(id).addEventListener("click", () => navigate("new", { focusComposer: true }))
+for (const link of document.querySelectorAll("[data-composer-route]")) {
+  link.href = reviewProjectUrl(link.getAttribute("href"))
+  link.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    const destination = link.dataset.composerRoute
+    navigate(destination, { focusComposer: destination === "new", focusChat: destination === "" })
+  })
+}
 byId("search-key").textContent = isMac ? "⌘K" : "Ctrl K"
 globalThis.addEventListener("popstate", () => {
   route = readRoute()

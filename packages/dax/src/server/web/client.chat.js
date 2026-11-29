@@ -114,7 +114,7 @@ export function createChat({ navigate, setTitle }) {
 
   function renderState() {
     const newButton = byId("new-chat")
-    newButton.disabled = Boolean(creating)
+    newButton.disabled = !project?.canChat || Boolean(creating)
     if (!selection) return
     const { id, data, readError } = selection
     const active = data && data.progress !== "idle"
@@ -135,7 +135,7 @@ export function createChat({ navigate, setTitle }) {
     setText(byId("chat-model"), model?.name ?? "")
     setText(byId("chat-failure"), failure)
     byId("chat-failure").hidden = !failure
-    input.readOnly = project !== undefined && !project?.canChat
+    input.disabled = !project?.canChat
     send.disabled = Boolean(
       !project?.canChat || !model || busy || creating || readError || (id && !data) || !input.value.trim(),
     )
@@ -440,7 +440,7 @@ export function createChat({ navigate, setTitle }) {
     open,
     close,
     create,
-    focus: () => input.focus(),
+    focus: () => (input.disabled ? byId("chat-title") : input).focus(),
     items: () => items,
     refresh() {
       connect()
