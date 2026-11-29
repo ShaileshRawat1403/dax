@@ -57,9 +57,10 @@ const launchInput = z
  */
 async function projectTrust(signedIn: boolean) {
   const root = ProjectTrust.root(Instance.worktree, Instance.directory)
-  // Loading config is what records the withheld set for this root.
+  // Loading config records the withheld set for this working directory; the
+  // trust record itself is kept per trust root.
   await Config.get()
-  const withheld = ProjectTrust.withheldFor(root)
+  const withheld = ProjectTrust.withheldFor(Instance.directory)
   const command = "dax trust"
   if (!withheld) return { state: "unknown" as const, command }
   const plugins = [
