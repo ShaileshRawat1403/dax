@@ -12,7 +12,7 @@ import { Instance } from "../../project/instance"
 import { Installation } from "../../installation"
 import path from "path"
 import { Global } from "../../global"
-import { modify, applyEdits } from "jsonc-parser"
+import { resolveConfigPath, writeMcpEntry } from "../../mcp/config-file"
 import { Bus } from "../../bus"
 
 function getAuthStatusIcon(status: MCP.AuthStatus): string {
@@ -592,40 +592,10 @@ export const McpLogoutCommand = cmd({
   },
 })
 
-async function resolveConfigPath(baseDir: string, global = false) {
-  // Check for existing config files (prefer .jsonc over .json, check .dax/ subdirectory too)
-  const candidates = [path.join(baseDir, "dax.json"), path.join(baseDir, "dax.jsonc")]
-
-  if (!global) {
-    candidates.push(path.join(baseDir, ".dax", "dax.json"), path.join(baseDir, ".dax", "dax.jsonc"))
-  }
-
-  for (const candidate of candidates) {
-    if (await Bun.file(candidate).exists()) {
-      return candidate
-    }
-  }
-
-  // Default to dax.json if none exist
-  return candidates[0]
-}
-
+// The web workspace edits the same file through the same writer, so both
+// surfaces agree on which file holds project servers and how it is changed.
 async function addMcpToConfig(name: string, mcpConfig: Config.Mcp, configPath: string) {
-  const file = Bun.file(configPath)
-
-  let text = "{}"
-  if (await file.exists()) {
-    text = await file.text()
-  }
-
-  // Use jsonc-parser to modify while preserving comments
-  const edits = modify(text, ["mcp", name], mcpConfig, {
-    formattingOptions: { tabSize: 2, insertSpaces: true },
-  })
-  const result = applyEdits(text, edits)
-
-  await Bun.write(configPath, result)
-
+  await writeMcpEntry(configPath, name, mcpConfig)
   return configPath
 }
 
