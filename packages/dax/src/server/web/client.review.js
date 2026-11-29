@@ -670,7 +670,25 @@ function setMode(mode) {
 
 function renderRun(run) {
   const runChanged = selectedRun?.runId !== run.runId
+  const previousStatus = runChanged ? undefined : selectedRun?.status
   selectedRun = run
+  if (runChanged) {
+    // Each run opens on its most useful review tab, not the last one used.
+    chosenView = undefined
+    // A run the current filter hides would leave the history with no selection.
+    if (runFilter !== "all" && !matchesStatusFilter(run)) setRunFilter("all")
+  } else if (previousStatus && previousStatus !== run.status) {
+    const message = {
+      waiting_approval: "Ready for your review",
+      failed: "Run failed",
+      completed: "Run completed",
+      cancelled: "Run cancelled",
+    }[run.status]
+    if (message) {
+      toast(message)
+      announce(message)
+    }
+  }
   setMode("run")
   byId("intent").textContent = run.intent || "Worker run"
   const title = byId("task-message")
@@ -719,8 +737,7 @@ function renderRun(run) {
   renderChecks(run.verification)
   renderApprovals(run)
   reviewedRunId = run.runId
-  if (runChanged && !chosenView) showView(checks.failed && !run.patch ? "checks" : "changes")
-  else showView(chosenView ?? "changes")
+  showView(chosenView ?? (checks.failed ? "checks" : "changes"))
   setReviewVisible(true)
   globalThis.requestAnimationFrame(syncTitleToggle)
 }
@@ -1408,9 +1425,18 @@ function setWrap(wrap) {
     // The choice still applies for this page.
   }
 }
+/** The waiting run after the one on screen, wrapping to the first. */
+function nextPendingRun() {
+  const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
+  if (!pending.length) return undefined
+  const index = pending.findIndex((item) => item.runId === selectedRun?.runId)
+  return pending[(index + 1) % pending.length]
+}
+
 byId("next-review").addEventListener("click", () => {
-  const next = queueGroups.find(([title]) => title === "Needs review")?.[1]?.[0]
-  if (next) navigate(new URLSearchParams({ run: next.runId }).toString())
+  const next = nextPendingRun()
+  if (next && next.runId !== selectedRun?.runId) navigate(new URLSearchParams({ run: next.runId }).toString())
+  else if (next) toast("This is the only run waiting for review")
 })
 byId("nav-back").addEventListener("click", () => history.back())
 byId("nav-forward").addEventListener("click", () => history.forward())
@@ -1610,7 +1636,7 @@ function paletteCommands() {
             label: "Next review",
             keywords: "approve pending queue",
             icon: "inbox",
-            run: () => navigate(new URLSearchParams({ run: pending[0].runId }).toString()),
+            run: () => byId("next-review").click(),
           },
         ]
       : []),

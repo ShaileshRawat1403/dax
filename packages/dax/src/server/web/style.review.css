@@ -723,7 +723,7 @@ select:focus-visible {
 }
 .conversation[data-mode="new"] {
   grid-template-rows: auto auto auto;
-  align-content: center;
+  align-content: safe center;
   overflow-y: auto;
 }
 .conversation[data-mode="new"] .conversation-scroll {
@@ -2037,6 +2037,13 @@ button.file-row:hover {
 /* ---------- Composer tray and scope editor ---------- */
 .composer-dock {
   position: relative;
+  container-type: inline-size;
+}
+/* In a narrow thread column the tray keeps its chips and drops the label. */
+@container (max-width: 560px) {
+  .tray-state {
+    display: none;
+  }
 }
 .composer-tray {
   display: flex;
