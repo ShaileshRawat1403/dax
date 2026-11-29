@@ -15,6 +15,7 @@ import { acquireRunLock } from "@/util/fs-lock"
 import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
 import { AntigravityConversation } from "./antigravity-conversation"
 import { AntigravityStop } from "./antigravity-stream"
+import { isProcessRunning } from "@/util/process-running"
 
 // AGY conversations need POSIX process groups; Windows refuses them before spawning.
 const supported = process.platform !== "win32"
@@ -81,14 +82,7 @@ function passed(check: CheckDefinition): CheckResult {
 
 const within = <T>(fn: () => Promise<T>) => Instance.provide({ directory: repository, fn })
 const spawned = () => (existsSync(spawns) ? readFileSync(spawns, "utf8").split("\n").filter(Boolean) : [])
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
+const alive = isProcessRunning
 
 async function govern(task: string) {
   const session = await Session.create({ title: "AGY conversation lifecycle" })

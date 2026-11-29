@@ -5,6 +5,7 @@ import type { Readable, Writable } from "node:stream"
 import { OWNER_WATCH, processGroupGone, startAntigravityProcess } from "./antigravity-process"
 import { processGroupAlive } from "./worker-sandbox"
 import { AntigravityStop } from "./antigravity-stream"
+import { isProcessRunning } from "@/util/process-running"
 
 // AGY process ownership needs POSIX process groups; the runtime refuses Windows.
 const posixTest = test.skipIf(process.platform === "win32")
@@ -84,20 +85,32 @@ posixTest("a process that never initializes reports an initialization timeout", 
   }
 })
 
-posixTest("the recorded failure names what actually ended the process", async () => {
+// Each stop reason gets its own test, so a failure names the behaviour that broke.
+posixTest("the recorded failure names a release as what ended the process", async () => {
   const released = start("process.on('SIGTERM',()=>{}); setInterval(()=>{},1000)")
   released.cancel(AntigravityStop.released)
   expect(await rejection(released.done)).toStartWith(AntigravityStop.released)
+})
 
-  // A crash during a turn closes stdout and exits together; the exit must win deterministically.
-  const crash = `console.log(JSON.stringify({event:'init',conversation_id:'c',init:{cwd:process.cwd(),model:'fake',tools:[],permission_mode:'request-review'}}));
-    require('node:readline').createInterface({input:process.stdin}).on('line',()=>process.exit(7))`
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const crashed = start(crash)
-    expect(await rejection(crashed.send("one"))).toBe(`${AntigravityStop.exit} (7).`)
-    expect(await rejection(crashed.done)).toStartWith(`${AntigravityStop.exit} (7).`)
-  }
+// Three sequential crashes prove the exit wins every time. Each stop also waits
+// until the worker's process group is confirmed gone, which takes about two
+// seconds on some Linux hosts, so this test gets more than the default limit.
+posixTest(
+  "the recorded failure names a crash as what ended the process",
+  async () => {
+    // A crash during a turn closes stdout and exits together; the exit must win deterministically.
+    const crash = `console.log(JSON.stringify({event:'init',conversation_id:'c',init:{cwd:process.cwd(),model:'fake',tools:[],permission_mode:'request-review'}}));
+      require('node:readline').createInterface({input:process.stdin}).on('line',()=>process.exit(7))`
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const crashed = start(crash)
+      expect(await rejection(crashed.send("one"))).toBe(`${AntigravityStop.exit} (7).`)
+      expect(await rejection(crashed.done)).toStartWith(`${AntigravityStop.exit} (7).`)
+    }
+  },
+  20_000,
+)
 
+posixTest("the recorded failure names malformed output as what ended the process", async () => {
   const malformed = start("console.log('not-json'); setInterval(()=>{},1000)")
   expect(await rejection(malformed.done)).toStartWith(AntigravityStop.protocol)
 })
@@ -138,14 +151,7 @@ posixTest("ownership pipe kills the worker after abrupt DAX parent death", async
     expect(Number.isSafeInteger(pid) && pid > 1).toBe(true)
     parent.kill("SIGKILL")
     await parent.exited
-    const alive = () => {
-      try {
-        process.kill(pid!, 0)
-        return true
-      } catch {
-        return false
-      }
-    }
+    const alive = () => isProcessRunning(pid!)
     for (let attempt = 0; attempt < 40 && alive(); attempt++) await Bun.sleep(50)
     expect(alive()).toBe(false)
   } finally {
@@ -163,14 +169,7 @@ posixTest("ownership pipe kills the worker after abrupt DAX parent death", async
 posixTest("the ownership watcher reaps the AGY group under every POSIX shell on this host", async () => {
   // Debian and Ubuntu use dash for /bin/sh while macOS uses bash; both must reap.
   const child = "console.log(process.pid); process.on('SIGTERM',()=>{}); setInterval(()=>{},1000)"
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
-    }
-  }
+  const alive = isProcessRunning
   for (const shell of ["/bin/sh", "/bin/dash", "/bin/bash"].filter((path) => existsSync(path))) {
     const owned = spawn(shell, ["-c", OWNER_WATCH, "dax-agy-owner", process.execPath, "-e", child], {
       detached: true,

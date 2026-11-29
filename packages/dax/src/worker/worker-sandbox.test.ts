@@ -9,15 +9,9 @@ import {
   sandboxedCheckStatus,
   sensitiveReadPaths,
 } from "./worker-sandbox"
+import { isProcessRunning } from "@/util/process-running"
 
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
+const alive = isProcessRunning
 
 const supervise = (script: string, timeoutMs = 5_000) =>
   runSupervisedProcess({
