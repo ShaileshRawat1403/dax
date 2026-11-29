@@ -3739,8 +3739,11 @@ button.tray-chip[aria-expanded="true"] {
 .review-bar:has([data-view="inspector"]) .tabs {
   flex: 1 1 0;
 }
+.review-bar:has([data-view="inspector"]) .tabs {
+  gap: 2px;
+}
 .review-bar:has([data-view="inspector"]) .tabs button {
-  padding: 0 11px;
+  padding: 0 9px;
 }
 
 /* ---------- Governance: composer preflight ---------- */
@@ -3880,4 +3883,15 @@ button.tray-chip[aria-expanded="true"] {
 .gov-draft-note .gov-link {
   grid-column: 2;
   justify-self: start;
+}
+.review-bar:has([data-view="inspector"]) .tabs {
+  /* Room for the focus ring inside the scrolling row. */
+  padding: 3px;
+  margin: -3px;
+}
+@media (max-width: 759px) {
+  .review-bar:has([data-view="inspector"]) .tabs button {
+    padding: 0 8px;
+    font-size: 13.5px;
+  }
 }

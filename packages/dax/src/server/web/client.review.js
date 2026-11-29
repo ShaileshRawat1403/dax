@@ -58,6 +58,8 @@ function addInspectorTab() {
   button.append("Inspector ", key)
   group.append(button)
   tabs.push(button)
+  // Four tabs can overflow a phone's row; keep the focused one in view.
+  group.addEventListener("focusin", (event) => event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" }))
   const section = document.createElement("section")
   section.id = "inspector"
   section.className = "view gov-inspector"
