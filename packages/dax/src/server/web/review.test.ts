@@ -328,6 +328,11 @@ test("web review reads a project's durable worker review and serves the browser 
     expect((await read(`/review/chats/${chatId}`)).status).toBe(404)
     expect(await (await read("/review/chats")).json()).toEqual([])
     expect((await read(`/review/runs/${runId}`)).status).toBe(404)
+    await setLaunchDirectory(root)
+    expect(await (await read("/review/projects")).json()).toMatchObject({
+      current: "global",
+      projects: [{ repository: root, git: false }],
+    })
   } finally {
     await setLaunchDirectory(process.cwd())
     await Instance.disposeAll()

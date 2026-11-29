@@ -67,7 +67,7 @@ export function WebReviewRoutes() {
           ({ id, name, worktree, vcs, time }) => ({
             id,
             name,
-            repository: worktree,
+            repository: id === "global" ? Instance.directory : worktree,
             git: vcs === "git",
             updated: time.updated,
           }),
