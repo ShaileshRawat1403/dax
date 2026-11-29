@@ -131,4 +131,44 @@ describe("approval snapshot", () => {
       forgetCheckoutGit(checkout)
     }
   })
+
+  test("releasing refuses a symbolic pin and leaves it, its referent and the other pin in place", async () => {
+    const { repo, checkout, baseCommit } = await recordedCheckout("symbolic-release", "run_symbolic_release")
+    try {
+      writeFileSync(join(checkout, "a.txt"), "two\n")
+      const snapshot = await captureSnapshot(checkout)
+      await pinSnapshot(checkout, snapshot)
+      git(repo, "branch", "keep", baseCommit)
+      git(repo, "update-ref", "-d", "refs/dax/runs/run_symbolic_release/base")
+      git(repo, "symbolic-ref", "refs/dax/runs/run_symbolic_release/base", "refs/heads/keep")
+
+      expect(await rejection(releaseSnapshotPins(repo, "run_symbolic_release", snapshot))).toContain("symbolic ref")
+      expect(git(repo, "symbolic-ref", "refs/dax/runs/run_symbolic_release/base")).toBe("refs/heads/keep")
+      expect(git(repo, "rev-parse", "refs/heads/keep")).toBe(baseCommit)
+      expect(git(repo, "rev-parse", "refs/dax/runs/run_symbolic_release/reviewed")).toBe(snapshot.tree)
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
+  })
+
+  test("pinning refuses a dangling symbolic pin name and does not create its referent", async () => {
+    const { repo, checkout } = await recordedCheckout("symbolic-pin", "run_symbolic_pin")
+    try {
+      writeFileSync(join(checkout, "a.txt"), "two\n")
+      const snapshot = await captureSnapshot(checkout)
+      git(repo, "symbolic-ref", "refs/dax/runs/run_symbolic_pin/reviewed", "refs/heads/never-created")
+
+      expect(await rejection(pinSnapshot(checkout, snapshot))).toContain("symbolic ref")
+      expect(git(repo, "symbolic-ref", "refs/dax/runs/run_symbolic_pin/reviewed")).toBe("refs/heads/never-created")
+      expect(
+        Bun.spawnSync(["git", "-C", repo, "show-ref", "--verify", "-q", "refs/heads/never-created"]).exitCode,
+      ).not.toBe(0)
+      expect(
+        Bun.spawnSync(["git", "-C", repo, "show-ref", "--verify", "-q", "refs/dax/runs/run_symbolic_pin/base"])
+          .exitCode,
+      ).not.toBe(0)
+    } finally {
+      forgetCheckoutGit(checkout)
+    }
+  })
 })

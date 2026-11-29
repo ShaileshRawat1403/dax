@@ -433,7 +433,9 @@ export const WorkerCommand = cmd({
             .option("json", { describe: "output machine-readable JSON", type: "boolean", default: false }),
         async (args) => {
           await bootstrap(process.cwd(), async () => {
-            const { createWorkerBranch, WorkerBranchRefusal } = await import("../../worker/worker-branch")
+            const { branchResultLines, createWorkerBranch, WorkerBranchRefusal } = await import(
+              "../../worker/worker-branch"
+            )
             try {
               const result = await createWorkerBranch({
                 runId: String(args.run),
@@ -443,15 +445,7 @@ export const WorkerCommand = cmd({
                 process.stdout.write(JSON.stringify(result, null, 2) + "\n")
                 return
               }
-              UI.println(
-                result.status === "created"
-                  ? `Created branch ${result.branch} at ${result.commit.slice(0, 12)} from base ${result.baseCommit.slice(0, 12)}.`
-                  : `Branch ${result.branch} already holds this run's reviewed change (${result.commit.slice(0, 12)}). Nothing changed.`,
-              )
-              UI.println("Your checked-out branch, staging area and files were not changed.")
-              UI.println(`Review it with: git diff ${result.baseCommit.slice(0, 12)} ${result.branch}`)
-              UI.println(`Merge it with:  git merge ${result.branch}`)
-              if (result.pinWarning) UI.println(result.pinWarning)
+              for (const line of branchResultLines(result)) UI.println(line)
             } catch (error) {
               if (error instanceof WorkerBranchRefusal) {
                 if (args.json) {

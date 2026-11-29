@@ -3,6 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { checkoutGit, hostGitEnv, spawnCheckoutGit } from "./checkout-git"
+import {
+  createOnlyTransaction,
+  deleteIfTransaction,
+  readRefLiterally,
+  type GitRunner,
+  type RefState,
+} from "./literal-ref"
 
 /**
  * The exact change a worker run presents for approval, as git objects.
@@ -238,11 +245,60 @@ export async function pathsChangedBetween(checkoutPath: string, from: string, to
   return out
 }
 
+/** Run git on a recorded checkout without throwing, for the literal ref helpers. */
+function checkoutRunner(checkoutPath: string): GitRunner {
+  return async (args, stdin) => {
+    const proc = spawnCheckoutGit(checkoutPath, args, stdin)
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ])
+    return { exitCode, stdout, stderr }
+  }
+}
+
+/** Run git in the user's repository without throwing. */
+export function repoRunner(repoPath: string): GitRunner {
+  return async (args, stdin) => {
+    const proc = Bun.spawn(["git", "-C", repoPath, ...args], {
+      env: hostGitEnv(),
+      stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ])
+    return { exitCode, stdout, stderr }
+  }
+}
+
+/** Both pins, read by exact name. A symbolic pin is never treated as holding a value. */
+async function readPinsLiterally(git: GitRunner, runId: string) {
+  const refs = snapshotRefs(runId)
+  return {
+    base: await readRefLiterally(git, refs.base),
+    reviewed: await readRefLiterally(git, refs.reviewed),
+  }
+}
+
+function describeRef(ref: string, state: RefState) {
+  return state.kind === "symbolic"
+    ? `${ref} is a symbolic ref to ${state.target}`
+    : `${ref} holds ${state.kind === "direct" ? state.oid : "nothing"}`
+}
+
 /**
  * Pin the base and the reviewed tree under refs/dax/runs/<runId>/ in one
  * transaction, so garbage collection keeps both after the checkout is gone.
- * Create-only: an existing pin with the same values is accepted (a retry),
- * one with different values is an error and is left untouched.
+ * Create-only and by exact name: a symbolic ref at either name is refused and
+ * left as it is, with its referent. An existing pin with the same values is
+ * accepted (a retry); one with different values is an error and is left
+ * untouched. The update can run the repository's reference-transaction hook;
+ * if the hook rejects it, the error says so.
  */
 export async function pinSnapshot(checkoutPath: string, snapshot: ApprovalSnapshot): Promise<void> {
   const record = checkoutGit(checkoutPath)
@@ -251,78 +307,67 @@ export async function pinSnapshot(checkoutPath: string, snapshot: ApprovalSnapsh
     throw new Error(`snapshot base ${snapshot.baseCommit} is not the checkout's recorded base ${record.baseCommit}`)
   }
   const refs = snapshotRefs(record.runId)
-  try {
-    await gitAscii(
-      checkoutPath,
-      ["update-ref", "--stdin"],
-      `start\ncreate ${refs.base} ${snapshot.baseCommit}\ncreate ${refs.reviewed} ${snapshot.tree}\nprepare\ncommit\n`,
-    )
-  } catch (error) {
-    const current = await readPins(checkoutPath, record.runId)
-    if (current.base === snapshot.baseCommit && current.reviewed === snapshot.tree) return
-    throw error
+  const git = checkoutRunner(checkoutPath)
+  const current = await readPinsLiterally(git, record.runId)
+  const expected = { base: snapshot.baseCommit, reviewed: snapshot.tree }
+  for (const key of ["base", "reviewed"] as const) {
+    const state = current[key]
+    if (state.kind === "symbolic") throw new Error(`${describeRef(refs[key], state)}; DAX left both in place`)
   }
-}
-
-function parsePins(runId: string, out: string) {
-  const refs = snapshotRefs(runId)
-  const values = new Map(
-    out
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => line.split(" ") as [string, string]),
+  if (current.base.kind === "direct" || current.reviewed.kind === "direct") {
+    const same = (["base", "reviewed"] as const).every((key) => {
+      const state = current[key]
+      return state.kind === "direct" && state.oid === expected[key]
+    })
+    if (same) return
+    throw new Error(
+      `pins for run ${record.runId} already exist with other values (${describeRef(refs.base, current.base)}; ${describeRef(refs.reviewed, current.reviewed)}); DAX left them in place`,
+    )
+  }
+  const result = await git(
+    ["update-ref", "--stdin"],
+    createOnlyTransaction([
+      { ref: refs.base, oid: snapshot.baseCommit },
+      { ref: refs.reviewed, oid: snapshot.tree },
+    ]),
   )
-  return { base: values.get(refs.base), reviewed: values.get(refs.reviewed) }
-}
-
-async function readPins(checkoutPath: string, runId: string) {
-  return parsePins(
-    runId,
-    await gitAscii(checkoutPath, ["for-each-ref", "--format=%(refname) %(objectname)", `refs/dax/runs/${runId}/`]),
-  )
-}
-
-async function repoGit(repoPath: string, args: string[], stdin?: string) {
-  const proc = Bun.spawn(["git", "-C", repoPath, ...args], {
-    env: hostGitEnv(),
-    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ])
-  if (exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${stderr.trim()}`)
-  return stdout
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `git did not create the pins for run ${record.runId}: ${result.stderr.trim()} (a reference-transaction hook in the repository may have rejected the update; DAX leaves hooks in place)`,
+    )
+  }
 }
 
 /**
  * Remove a run's pins, only if they still hold exactly the given snapshot.
  *
- * For a run that pinned its snapshot but then failed before presenting it
- * (the draft or the approval request was not recorded). Works from the user's
+ * For a run that pinned its snapshot but then failed before presenting it,
+ * and after `dax worker branch` has created the branch. Works from the user's
  * repository, so it also applies after the checkout is gone. Safe to repeat:
- * pins already removed are fine; a pin holding anything else is left in place
- * and reported, never overwritten or deleted.
+ * pins already removed are fine. A pin that is a symbolic ref, or holds
+ * anything else, is reported and left in place together with any referent;
+ * deletes are by exact name. The update can run the repository's
+ * reference-transaction hook; if the hook rejects it, the pins stay.
  */
 export async function releaseSnapshotPins(repoPath: string, runId: string, snapshot: ApprovalSnapshot): Promise<void> {
   const refs = snapshotRefs(runId)
-  const current = parsePins(
-    runId,
-    await repoGit(repoPath, ["for-each-ref", "--format=%(refname) %(objectname)", `refs/dax/runs/${runId}/`]),
-  )
+  const git = repoRunner(repoPath)
+  const current = await readPinsLiterally(git, runId)
   const expected = { base: snapshot.baseCommit, reviewed: snapshot.tree }
-  const deletes: string[] = []
+  const deletes: { ref: string; oid: string }[] = []
   for (const key of ["base", "reviewed"] as const) {
-    const value = current[key]
-    if (value === undefined) continue
-    if (value !== expected[key]) {
-      throw new Error(`${refs[key]} holds ${value}, not ${expected[key]}; DAX left it in place`)
+    const state = current[key]
+    if (state.kind === "absent") continue
+    if (state.kind === "symbolic" || state.oid !== expected[key]) {
+      throw new Error(`${describeRef(refs[key], state)}, not ${expected[key]}; DAX left it in place`)
     }
-    deletes.push(`delete ${refs[key]} ${value}`)
+    deletes.push({ ref: refs[key], oid: state.oid })
   }
   if (deletes.length === 0) return
-  await repoGit(repoPath, ["update-ref", "--stdin"], `start\n${deletes.join("\n")}\nprepare\ncommit\n`)
+  const result = await git(["update-ref", "--stdin"], deleteIfTransaction(deletes))
+  if (result.exitCode !== 0) {
+    throw new Error(
+      `git did not delete the pins for run ${runId}: ${result.stderr.trim()} (a reference-transaction hook in the repository may have rejected the update; DAX leaves hooks in place)`,
+    )
+  }
 }

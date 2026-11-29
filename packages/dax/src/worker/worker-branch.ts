@@ -1,7 +1,14 @@
 import { RunFactory } from "@/execution/run-factory"
 import { readRunEvents } from "@/state/events/run-event-store"
-import { ApprovalSnapshotSchema, releaseSnapshotPins, snapshotRefs, type ApprovalSnapshot } from "./approval-snapshot"
+import {
+  ApprovalSnapshotSchema,
+  releaseSnapshotPins,
+  repoRunner,
+  snapshotRefs,
+  type ApprovalSnapshot,
+} from "./approval-snapshot"
 import { hostGitEnv } from "./checkout-git"
+import { readRefLiterally, type RefState } from "./literal-ref"
 
 /**
  * `dax worker branch`: turn an approved worker run into a local branch.
@@ -9,10 +16,15 @@ import { hostGitEnv } from "./checkout-git"
  * The branch holds exactly one new commit whose tree is the reviewed tree and
  * whose only parent is the run's pinned base, so `git diff <base> <branch>` is
  * the reviewed change and nothing else. Only object and ref commands run:
- * commit-tree and a create-only update-ref of refs/heads/<name>. HEAD, the
- * index and the working tree of every checkout are never touched, and no hooks
- * run. Repeating the command is safe: a branch that already holds this exact
- * change is reported, not recreated. Anything else in the way is refused.
+ * commit-tree and a create-only, no-deref update of refs/heads/<name>. HEAD,
+ * the index and the working tree of every checkout are never touched.
+ * commit-tree runs no hooks; the ref update can run the repository's
+ * reference-transaction hook, which DAX leaves in place and reports if it
+ * rejects the update. Refs are read and written by their exact name (see
+ * literal-ref.ts): a symbolic branch name or pin is refused, and it and its
+ * referent are left as they were. Repeating the command is safe: a branch that
+ * already holds this exact change is reported, not recreated. Anything else in
+ * the way is refused.
  */
 
 export type WorkerBranchRefusalCode =
@@ -25,6 +37,8 @@ export type WorkerBranchRefusalCode =
   | "invalid_branch_name"
   | "branch_conflict"
   | "branch_checked_out"
+  | "branch_symbolic"
+  | "ref_update_refused"
   | "git_failed"
 
 export class WorkerBranchRefusal extends Error {
@@ -151,13 +165,16 @@ async function holdsChange(repoPath: string, commit: string, snapshot: ApprovalS
   return tree.stdout === snapshot.tree && parentIds.length === 1 && parentIds[0] === snapshot.baseCommit
 }
 
-async function branchTip(repoPath: string, branch: string): Promise<string | undefined> {
-  const result = await git(repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`])
-  if (result.exitCode === 0) return result.stdout
-  // A ref that exists but does not resolve to a commit is still in the way.
-  const raw = await git(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])
-  if (raw.exitCode === 0) return "not-a-commit"
-  return undefined
+/** refs/heads/<branch> read by exact name; a symbolic ref is refused before anything else happens. */
+async function branchState(repoPath: string, branch: string): Promise<RefState> {
+  const state = await readRefLiterally(repoRunner(repoPath), `refs/heads/${branch}`)
+  if (state.kind === "symbolic") {
+    throw new WorkerBranchRefusal(
+      "branch_symbolic",
+      `Branch name ${branch} is a symbolic ref to ${state.target}. DAX will not create or move a branch through it; both were left as they are.`,
+    )
+  }
+  return state
 }
 
 async function releasePins(repoPath: string, runId: string, snapshot: ApprovalSnapshot) {
@@ -189,13 +206,13 @@ export async function createWorkerBranch(input: { runId: string; name?: string }
   }
 
   // Retry: a branch that already holds exactly this change is the result.
-  const existing = await branchTip(repoPath, branch)
-  if (existing !== undefined) {
-    if (existing !== "not-a-commit" && (await holdsChange(repoPath, existing, snapshot))) {
+  const existing = await branchState(repoPath, branch)
+  if (existing.kind === "direct") {
+    if (await holdsChange(repoPath, existing.oid, snapshot)) {
       return {
         status: "already_created",
         branch,
-        commit: existing,
+        commit: existing.oid,
         ...snapshot,
         repoPath,
         pinWarning: await releasePins(repoPath, runId, snapshot),
@@ -223,11 +240,17 @@ export async function createWorkerBranch(input: { runId: string; name?: string }
     [refs.base, snapshot.baseCommit],
     [refs.reviewed, snapshot.tree],
   ] as const) {
-    const pinned = await git(repoPath, ["rev-parse", "--verify", "--quiet", ref])
-    if (pinned.exitCode === 0 && pinned.stdout !== expected) {
+    const pinned = await readRefLiterally(repoRunner(repoPath), ref)
+    if (pinned.kind === "symbolic") {
       throw new WorkerBranchRefusal(
         "pin_conflict",
-        `${ref} holds ${pinned.stdout}, not ${expected}; DAX will not guess which is right.`,
+        `${ref} is a symbolic ref to ${pinned.target}, not the run's ${expected}; DAX left it and its referent in place.`,
+      )
+    }
+    if (pinned.kind === "direct" && pinned.oid !== expected) {
+      throw new WorkerBranchRefusal(
+        "pin_conflict",
+        `${ref} holds ${pinned.oid}, not ${expected}; DAX will not guess which is right.`,
       )
     }
   }
@@ -254,8 +277,10 @@ export async function createWorkerBranch(input: { runId: string; name?: string }
     message,
   )
 
+  // Create-only (empty old value) and no-deref: only the exact name checked above.
   const create = await git(repoPath, [
     "update-ref",
+    "--no-deref",
     "-m",
     `dax worker branch ${runId}`,
     `refs/heads/${branch}`,
@@ -263,19 +288,28 @@ export async function createWorkerBranch(input: { runId: string; name?: string }
     "",
   ])
   if (create.exitCode !== 0) {
+    const now = await branchState(repoPath, branch)
     // Someone created the branch meanwhile: same rules as a retry.
-    const now = await branchTip(repoPath, branch)
-    if (now && now !== "not-a-commit" && (await holdsChange(repoPath, now, snapshot))) {
+    if (now.kind === "direct" && (await holdsChange(repoPath, now.oid, snapshot))) {
       return {
         status: "already_created",
         branch,
-        commit: now,
+        commit: now.oid,
         ...snapshot,
         repoPath,
         pinWarning: await releasePins(repoPath, runId, snapshot),
       }
     }
-    throw new WorkerBranchRefusal("branch_conflict", `Could not create ${branch}: ${create.stderr}`)
+    if (now.kind === "direct") {
+      throw new WorkerBranchRefusal(
+        "branch_conflict",
+        `Branch ${branch} appeared with other content while DAX was creating it.`,
+      )
+    }
+    throw new WorkerBranchRefusal(
+      "ref_update_refused",
+      `git did not create branch ${branch}: ${create.stderr || "no output"}. If the repository has a reference-transaction hook, it may have rejected the update; DAX leaves hooks in place.`,
+    )
   }
 
   return {
@@ -286,4 +320,22 @@ export async function createWorkerBranch(input: { runId: string; name?: string }
     repoPath,
     pinWarning: await releasePins(repoPath, runId, snapshot),
   }
+}
+
+/**
+ * What the CLI prints after a branch is created or found. Copyable commands use
+ * only commit object ids, which are hexadecimal, so they paste safely into any
+ * shell; the branch name, which git allows to contain shell metacharacters, is
+ * shown only as ordinary text.
+ */
+export function branchResultLines(result: WorkerBranchResult): string[] {
+  return [
+    result.status === "created"
+      ? `Created branch ${result.branch} at commit ${result.commit} from base ${result.baseCommit}.`
+      : `Branch ${result.branch} already holds this run's reviewed change (commit ${result.commit}). Nothing changed.`,
+    "Your checked-out branch, staging area and files were not changed.",
+    `Review it with: git diff ${result.baseCommit} ${result.commit}`,
+    `Merge it with:  git merge ${result.commit}`,
+    ...(result.pinWarning ? [result.pinWarning] : []),
+  ]
 }

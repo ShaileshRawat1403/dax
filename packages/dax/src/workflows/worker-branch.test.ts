@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import os from "os"
 import path from "path"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { WorkerRunEffects, type WorkerRunWorkflow } from "./worker-run"
 import { createWorkflow } from "./registry"
 import { cleanupHarnessRuns, firstEventByType, runWorkflowAndCaptureEvents } from "./workflow-event-harness"
@@ -16,7 +16,7 @@ import { Instance } from "@/project/instance"
 import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { writeContractIfNotStarted } from "@/execution/contract-guardian"
 import { appendEventOnly, createEventAuthorityRun, transitionEventAuthority } from "@/state/events/event-transitions"
-import { createWorkerBranch, defaultBranchName, WorkerBranchRefusal } from "@/worker/worker-branch"
+import { branchResultLines, createWorkerBranch, defaultBranchName, WorkerBranchRefusal } from "@/worker/worker-branch"
 
 /**
  * `dax worker branch` against real repositories and real worker_run records:
@@ -344,5 +344,115 @@ describe("dax worker branch", () => {
 
   test("refuses a run that is not in this project", async () => {
     expect((await refusal(branch("ses_doesnotexist0001"))).code).toBe("run_not_found")
+  })
+
+  // Literal refs: a symbolic branch name or pin is refused, and it and its referent are preserved.
+
+  test("refuses a symbolic branch name that points at an existing branch, and keeps both", async () => {
+    const { repo, run, snapshot } = await workerRun()
+    git(repo, "branch", "keep", snapshot.baseCommit)
+    git(repo, "symbolic-ref", "refs/heads/review/alias", "refs/heads/keep")
+
+    const refused = await refusal(branch(run.runId, "review/alias"))
+
+    expect(refused.code).toBe("branch_symbolic")
+    expect(git(repo, "symbolic-ref", "refs/heads/review/alias")).toBe("refs/heads/keep")
+    expect(git(repo, "rev-parse", "refs/heads/keep")).toBe(snapshot.baseCommit)
+    expect(pins(repo, run.runId)).not.toBe("")
+  })
+
+  test("refuses a dangling symbolic branch name, keeps it, and does not create its referent", async () => {
+    const { repo, run } = await workerRun()
+    const name = defaultBranchName(run.runId, run.intent)
+    git(repo, "symbolic-ref", `refs/heads/${name}`, "refs/heads/review/missing-target")
+
+    const refused = await refusal(branch(run.runId))
+
+    expect(refused.code).toBe("branch_symbolic")
+    expect(git(repo, "symbolic-ref", `refs/heads/${name}`)).toBe("refs/heads/review/missing-target")
+    expect(
+      Bun.spawnSync(["git", "-C", repo, "show-ref", "--verify", "-q", "refs/heads/review/missing-target"]).exitCode,
+    ).not.toBe(0)
+    expect(pins(repo, run.runId)).not.toBe("")
+  })
+
+  test("refuses a symbolic pin, and keeps it and its referent", async () => {
+    const { repo, run, snapshot } = await workerRun()
+    git(repo, "branch", "keep", snapshot.baseCommit)
+    git(repo, "update-ref", "-d", `refs/dax/runs/${run.runId}/base`)
+    git(repo, "symbolic-ref", `refs/dax/runs/${run.runId}/base`, "refs/heads/keep")
+
+    const refused = await refusal(branch(run.runId))
+
+    expect(refused.code).toBe("pin_conflict")
+    expect(refused.message).toContain("symbolic ref")
+    expect(git(repo, "symbolic-ref", `refs/dax/runs/${run.runId}/base`)).toBe("refs/heads/keep")
+    expect(git(repo, "rev-parse", "refs/heads/keep")).toBe(snapshot.baseCommit)
+    expect(git(repo, "for-each-ref", "refs/heads/dax/")).toBe("")
+  })
+
+  // Hooks: the repository's reference-transaction hook is left in place and runs.
+
+  function installHook(repo: string, body: string) {
+    const hook = path.join(repo, ".git", "hooks", "reference-transaction")
+    writeFileSync(hook, `#!/bin/sh\n${body}\n`)
+    chmodSync(hook, 0o755)
+    return hook
+  }
+
+  test("a reference-transaction hook that rejects the branch: refused with accurate wording, nothing changed", async () => {
+    const { repo, run } = await workerRun()
+    const hook = installHook(
+      repo,
+      '[ "$1" = prepared ] || exit 0\nwhile read old new ref; do case "$ref" in refs/heads/*) echo "policy: no new branches" >&2; exit 1;; esac; done\nexit 0',
+    )
+    const hookBody = readFileSync(hook, "utf8")
+    const before = checkoutState(repo)
+
+    const refused = await refusal(branch(run.runId))
+
+    expect(refused.code).toBe("ref_update_refused")
+    expect(refused.message).toContain("reference-transaction hook")
+    expect(refused.message).toContain("policy: no new branches")
+    expect(readFileSync(hook, "utf8")).toBe(hookBody)
+    expect(git(repo, "for-each-ref", "refs/heads/dax/")).toBe("")
+    expect(pins(repo, run.runId)).not.toBe("")
+    expect(checkoutState(repo)).toEqual(before)
+  })
+
+  test("a reference-transaction hook that allows the branch still runs", async () => {
+    const { repo, run } = await workerRun()
+    const log = path.join(path.dirname(repo), "hook.log")
+    installHook(repo, `[ "$1" = committed ] || exit 0\ncat >> "${log}"`)
+
+    const result = await branch(run.runId)
+
+    expect(result.status).toBe("created")
+    expect(existsSync(log)).toBeTrue()
+    expect(readFileSync(log, "utf8")).toContain(`refs/heads/${result.branch}`)
+  })
+
+  // Printed commands are safe to paste.
+
+  test("printed commands use only commit ids, even for a branch name with shell metacharacters", async () => {
+    const { repo, run, snapshot } = await workerRun()
+    const name = "review/a;b$(id)'q\"r&s|t>u<v`w`!x"
+    expect(Bun.spawnSync(["git", "check-ref-format", "--branch", name]).exitCode).toBe(0)
+
+    const result = await branch(run.runId, name)
+    expect(result.branch).toBe(name)
+    expect(git(repo, "rev-parse", `refs/heads/${name}^{tree}`)).toBe(snapshot.tree)
+
+    const lines = branchResultLines(result)
+    const commands = lines.filter((line) => line.includes("git "))
+    expect(commands).toEqual([
+      `Review it with: git diff ${result.baseCommit} ${result.commit}`,
+      `Merge it with:  git merge ${result.commit}`,
+    ])
+    for (const command of commands)
+      expect(command.split(": ")[1].trim()).toMatch(/^git (diff|merge)( [0-9a-f]{40,64})+$/)
+    // The name still appears, as ordinary text only.
+    expect(lines[0]).toContain(name)
+    expect(commands.some((command) => command.includes(name))).toBeFalse()
   })
 })
