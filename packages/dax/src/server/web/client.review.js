@@ -37,6 +37,32 @@ import {
 
 const byId = (id) => document.getElementById(id)
 const tabs = [...document.querySelectorAll("[data-view]")]
+addInspectorTab()
+
+/** The Inspector tab sits beside Changes, Checks and Approval. Built here, not in the page. */
+function addInspectorTab() {
+  const group = document.querySelector(".review-bar .tabs")
+  const scroll = document.querySelector(".review-scroll")
+  if (!group || !scroll || document.getElementById("inspector")) return
+  const button = document.createElement("button")
+  button.type = "button"
+  button.dataset.view = "inspector"
+  button.setAttribute("aria-pressed", "false")
+  button.setAttribute("aria-controls", "inspector")
+  const key = document.createElement("kbd")
+  key.className = "tab-key"
+  key.setAttribute("aria-hidden", "true")
+  key.textContent = "⌥4"
+  button.append("Inspector ", key)
+  group.append(button)
+  tabs.push(button)
+  const section = document.createElement("section")
+  section.id = "inspector"
+  section.className = "view gov-inspector"
+  section.setAttribute("aria-label", "Inspector")
+  section.hidden = true
+  scroll.append(section)
+}
 const workspace = byId("workspace")
 const conversation = byId("task-pane")
 const requests = createLatest()
@@ -614,6 +640,163 @@ function showView(view) {
     tab.setAttribute("aria-pressed", String(active))
     byId(tab.dataset.view).hidden = !active
   }
+  if (view === "inspector" && selectedRun) loadInspector(selectedRun)
+}
+
+/* ---------- Inspector ---------- */
+
+let inspectorKey
+let inspectorRequest
+
+/** Loads the canonical inspector read-out when its tab is open; reloads only when the run moved on. */
+async function loadInspector(run) {
+  const key = `${run.runId}:${run.status}:${run.activity?.length ?? 0}:${run.approvals?.map((a) => a.status).join()}`
+  if (key === inspectorKey) return
+  inspectorKey = key
+  inspectorRequest?.abort()
+  const request = new AbortController()
+  inspectorRequest = request
+  const section = byId("inspector")
+  if (!section.childElementCount) section.append(node("p", "Loading the inspector…", "empty-state"))
+  try {
+    const data = await read(`/review/runs/${encodeURIComponent(run.runId)}/inspector`, request.signal)
+    if (request.signal.aborted || selectedRun?.runId !== run.runId) return
+    preservingPlace(() => renderInspector(data))
+  } catch (error) {
+    if (error?.name === "AbortError") return
+    inspectorKey = undefined
+    section.replaceChildren(node("p", error.message, "empty-state"))
+  }
+}
+
+function inspectorGroup(title) {
+  const group = node("section", undefined, "gov-inspector-group")
+  const heading = node("h3", title)
+  heading.id = `inspector-${title.toLowerCase().replaceAll(" ", "-")}`
+  group.setAttribute("aria-labelledby", heading.id)
+  group.append(heading)
+  return group
+}
+
+function boundedText(records, empty = "None") {
+  const values = records?.values ?? []
+  const extra = records?.omittedCount ? `, and ${records.omittedCount} more` : ""
+  return values.length ? values.join(", ") + extra : records?.unfiltered ? "Not filtered" : empty
+}
+
+function renderInspector(data) {
+  const section = byId("inspector")
+  section.replaceChildren()
+  if (data.kind !== "inspector") {
+    section.append(
+      node(
+        "p",
+        `DAX could not read a canonical inspector for this run (${String(data.reason ?? data.kind).replaceAll("_", " ")}). No fallback state is shown.`,
+        "empty-state",
+      ),
+    )
+    return
+  }
+  if (data.uncertainty.length) {
+    const group = inspectorGroup("Uncertainty")
+    const list = node("ul", undefined, "gov-warnings")
+    for (const entry of data.uncertainty) {
+      const item = node("li")
+      item.append(icon("info"), node("span", entry))
+      list.append(item)
+    }
+    group.append(list)
+    section.append(group)
+  }
+
+  const intent = inspectorGroup("Intent and limits")
+  intent.append(node("p", data.intent.text, "gov-inspector-intent"))
+  const limits = node("dl", undefined, "gov-inspector-facts")
+  const fact = (label, value) => limits.append(node("dt", label), node("dd", value))
+  fact("Workflow", data.intent.workflow)
+  fact("Approval policy", data.intent.approvalPolicy)
+  fact("Verification", data.intent.verificationRequired ? "Required" : "Not required")
+  fact("Allowed tools", boundedText(data.intent.allowedTools, "Any"))
+  fact("Blocked tools", boundedText(data.intent.blockedTools))
+  fact("Network allowlist", boundedText(data.intent.networkAllowlist, "No hosts allowed"))
+  fact("Expected outputs", boundedText(data.intent.expectedOutputs, "None declared"))
+  fact("Forbidden actions", boundedText(data.intent.forbiddenActions))
+  intent.append(limits)
+  section.append(intent)
+
+  const evidence = inspectorGroup("Evidence chain")
+  const chain = node("ol", undefined, "gov-evidence")
+  for (const step of data.evidence) {
+    const item = node("li", undefined, "gov-evidence-step")
+    item.dataset.ok = String(step.ok)
+    const mark = node("span", undefined, "gov-evidence-mark")
+    mark.setAttribute("aria-hidden", "true")
+    if (step.ok) mark.append(icon("check"))
+    else mark.append(icon("info"))
+    item.append(mark, node("span", step.label, "gov-evidence-label"), node("span", step.value, "gov-evidence-value"))
+    if (!step.ok) item.append(node("span", ", needs attention", "visually-hidden"))
+    chain.append(item)
+  }
+  evidence.append(chain)
+  if (data.invocations.length) {
+    const tools = node("ul", undefined, "gov-invocations")
+    tools.setAttribute("aria-label", "Tool calls")
+    for (const call of data.invocations) {
+      const item = node("li")
+      item.append(node("strong", call.tool), node("span", ` ${call.status}`))
+      if (call.input) item.append(node("code", call.input))
+      tools.append(item)
+    }
+    if (data.invocationsOmittedCount)
+      tools.append(node("li", `${data.invocationsOmittedCount} more tool calls not shown`))
+    evidence.append(tools)
+  }
+  section.append(evidence)
+
+  const approvals = inspectorGroup("Approval history")
+  if (!data.approvals.length) approvals.append(node("p", "No approvals were recorded.", "empty-state"))
+  else {
+    const list = node("ol", undefined, "gov-approval-history")
+    for (const approval of data.approvals) {
+      const item = node("li")
+      const head = node("div", undefined, "gov-approval-head")
+      head.append(node("strong", approval.title || approval.type), badge(approval.status))
+      item.append(head)
+      const meta = [approval.type, approval.risk && `${approval.risk} risk`].filter(Boolean).join(", ")
+      item.append(node("p", meta, "hint"))
+      const requested = node("p", "Requested ", "hint")
+      requested.append(when(approval.requestedAt))
+      item.append(requested)
+      if (approval.decidedAt || approval.decidedBy) {
+        const decided = node("p", `Decided${approval.decidedBy ? ` by ${approval.decidedBy}` : ""} `, "hint")
+        if (approval.decidedAt) decided.append(when(approval.decidedAt))
+        item.append(decided)
+      }
+      if (approval.command) item.append(node("code", approval.command))
+      if (approval.comment) item.append(node("p", approval.comment))
+      list.append(item)
+    }
+    approvals.append(list)
+  }
+  section.append(approvals)
+
+  const timeline = inspectorGroup("Timeline")
+  const events = node("ol", undefined, "gov-timeline")
+  for (const entry of data.timeline) {
+    const item = node("li")
+    const time = node("time", formatClock(entry.occurredAt))
+    time.dateTime = entry.occurredAt
+    time.title = formatWhen(entry.occurredAt).title
+    item.append(node("span", String(entry.sequence), "gov-timeline-seq"), node("span", entry.event), time)
+    if (entry.disposition) item.append(node("span", entry.disposition, "hint"))
+    events.append(item)
+  }
+  if (data.timelineOmittedCount) events.append(node("li", `${data.timelineOmittedCount} earlier events not shown`))
+  timeline.append(events)
+  timeline.append(
+    node("p", `Validated canonical event log, sequence ${data.authority.sequence}. Read only.`, "gov-note"),
+  )
+  section.append(timeline)
 }
 
 /* ---------- Task pane ---------- */
@@ -1127,7 +1310,7 @@ const shortcuts = [
   ["Enter", "Send a message or start the composed task"],
   ["Shift Enter", "New line in the composer"],
   ["Esc", "Close a menu, editor, or the history panel"],
-  [isMac ? "⌥ 1 2 3" : "Alt 1 2 3", "Switch review tabs: Changes, Checks, Approval"],
+  [isMac ? "⌥ 1 2 3 4" : "Alt 1 2 3 4", "Switch review tabs: Changes, Checks, Approval, Inspector"],
   ["?", "Show keyboard shortcuts"],
   ["← →", "Resize the review panel (divider focused)"],
 ]
@@ -3089,7 +3272,7 @@ byId("filter-toggle").addEventListener("click", () => {
 })
 document.addEventListener("keydown", (event) => {
   if (!event.altKey || event.metaKey || event.ctrlKey || palette.open) return
-  const view = { Digit1: "changes", Digit2: "checks", Digit3: "approval" }[event.code]
+  const view = { Digit1: "changes", Digit2: "checks", Digit3: "approval", Digit4: "inspector" }[event.code]
   if (!view || byId("review-panel").hidden) return
   event.preventDefault()
   openReview(view)

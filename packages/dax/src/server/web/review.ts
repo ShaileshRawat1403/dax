@@ -18,6 +18,7 @@ import { RunGateway } from "../run-gateway"
 import { streamInstanceEvents } from "../instance-events"
 import { WebChatRoutes } from "./chat.review"
 import { WebExtensionRoutes } from "./extensions.review"
+import { presentInspector, redactAllForBrowser } from "./inspector.review"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
 // @ts-expect-error TypeScript reads these ES modules' exports; Bun's text loader supplies the default string.
@@ -192,7 +193,26 @@ export function WebReviewRoutes() {
       const parsed = Identifier.schema("session").safeParse(c.req.param("id"))
       if (!parsed.success) return c.json({ error: "Run not found in this project." }, 404)
       try {
-        return c.json(await RunGateway.getWorkerReview(parsed.data, Instance.containsPath))
+        const review = await RunGateway.getWorkerReview(parsed.data, Instance.containsPath)
+        if (review.kind !== "worker_review") return c.json(review)
+        // The patch is what the operator reviews, so it is shown as recorded.
+        // Commands, check output and messages are redacted before they leave.
+        const { patch, ...evidence } = review
+        return c.json({ ...redactAllForBrowser(evidence), patch })
+      } catch (error) {
+        if (error instanceof Storage.NotFoundError || error instanceof Session.IdentityMismatchError)
+          return c.json({ error: "Run not found in this project." }, 404)
+        throw error
+      }
+    })
+    .get("/runs/:id/inspector", async (c) => {
+      const parsed = Identifier.schema("session").safeParse(c.req.param("id"))
+      if (!parsed.success) return c.json({ error: "Run not found in this project." }, 404)
+      try {
+        // Canonical events are stored by run ID; confirm the run belongs to this project first.
+        const session = await Session.get(parsed.data)
+        if (!Instance.containsPath(session.directory)) throw new Session.IdentityMismatchError(parsed.data)
+        return c.json(presentInspector(await RunGateway.getInspectorProjection(parsed.data)))
       } catch (error) {
         if (error instanceof Storage.NotFoundError || error instanceof Session.IdentityMismatchError)
           return c.json({ error: "Run not found in this project." }, 404)

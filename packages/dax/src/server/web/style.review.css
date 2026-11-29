@@ -3608,3 +3608,137 @@ button.tray-chip[aria-expanded="true"] {
     text-decoration: underline;
   }
 }
+
+/* ---------- Governance: inspector ---------- */
+.gov-inspector {
+  display: grid;
+  gap: 18px;
+}
+.gov-inspector-group {
+  display: grid;
+  gap: 8px;
+}
+.gov-inspector-group > h3 {
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.gov-inspector-intent {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.gov-inspector-facts {
+  display: grid;
+  grid-template-columns: minmax(110px, auto) minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+}
+.gov-inspector-facts dt {
+  color: var(--text-3);
+}
+.gov-inspector-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.gov-evidence,
+.gov-invocations,
+.gov-approval-history,
+.gov-timeline {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.gov-evidence-step {
+  display: grid;
+  grid-template-columns: 20px minmax(110px, auto) minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+.gov-evidence-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--good-soft);
+  color: var(--good);
+}
+.gov-evidence-step[data-ok="false"] .gov-evidence-mark {
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+}
+.gov-evidence-mark .icon {
+  width: 12px;
+  height: 12px;
+}
+.gov-evidence-label {
+  color: var(--text-3);
+}
+.gov-evidence-value {
+  overflow-wrap: anywhere;
+}
+.gov-invocations li,
+.gov-approval-history li {
+  display: grid;
+  gap: 3px;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.gov-invocations code,
+.gov-approval-history code {
+  color: var(--text-2);
+  font: 12px var(--mono);
+}
+.gov-approval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gov-timeline li {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 8px;
+  color: var(--text-2);
+}
+.gov-timeline-seq {
+  color: var(--text-3);
+  font: 12px var(--mono);
+  text-align: right;
+}
+.gov-timeline time {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.gov-timeline .hint {
+  grid-column: 2 / -1;
+}
+@media (max-width: 759px) {
+  .gov-inspector-facts,
+  .gov-evidence-step {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .gov-evidence-step {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .gov-evidence-value {
+    grid-column: 2;
+  }
+}
+/* With four tabs, keep the panel actions on the same row and let the tabs scroll. */
+.review-bar:has([data-view="inspector"]) .tabs {
+  flex: 1 1 0;
+}
+.review-bar:has([data-view="inspector"]) .tabs button {
+  padding: 0 11px;
+}
