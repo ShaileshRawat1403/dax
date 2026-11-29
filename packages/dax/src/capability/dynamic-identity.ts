@@ -95,13 +95,18 @@ export function validationMetadata(shape: z.ZodRawShape) {
       ]
     }
     if (value instanceof z.core.$ZodType || value instanceof z.core.$ZodCheck) {
-      // Since zod 4.6 a lazy schema stores its resolved inner schema on its def
-      // (`_cachedInner`) the first time it is used. Resolve it before reading the
-      // def, so the fingerprint is the same before and after first use and still
-      // covers the inner schema: swapping that cache later remains a change.
-      if (value instanceof z.core.$ZodLazy) void value._zod.innerType
       references.push(value)
-      return ["zod", references.length - 1, visit(value._zod.def)]
+      const index = references.length - 1
+      if (value instanceof z.core.$ZodLazy) {
+        // Since zod 4.6 a lazy schema caches its resolved inner schema twice: on
+        // the shared def (`_cachedInner`) and on the instance (`_zod.innerType`),
+        // which is what parsing uses. Resolve before reading the def so the
+        // fingerprint is the same before and after first use, then cover both:
+        // replacing either one is a change.
+        const active = value._zod.innerType
+        return ["zod", index, visit(value._zod.def), ["active", visit(active)]]
+      }
+      return ["zod", index, visit(value._zod.def)]
     }
     if (value instanceof RegExp) return ["regexp", value.source, value.flags, value.lastIndex]
     throw new CapabilityIdentityError("malformed")
