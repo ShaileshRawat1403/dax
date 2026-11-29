@@ -1,5 +1,42 @@
 import { describe, expect, test } from "bun:test"
-import { renderVetoCard, resolveFieldProvenance, resolveWorkerVerificationCommands } from "./worker"
+import {
+  renderVetoCard,
+  resolveFieldProvenance,
+  resolveWorkerVerificationCommands,
+  terminalRunLines,
+  workerRunOutcome,
+} from "./worker"
+
+describe("worker run outcome", () => {
+  test("reports a terminal run even when its approval is still pending", () => {
+    for (const status of ["failed", "cancelled", "completed"] as const) {
+      expect(workerRunOutcome({ status, pendingApprovalCount: 1 })).toBe("terminal")
+    }
+  })
+
+  test("distinguishes approval gates from active runs", () => {
+    expect(workerRunOutcome({ status: "waiting_approval", pendingApprovalCount: 0 })).toBe("review")
+    expect(workerRunOutcome({ status: "running", pendingApprovalCount: 1 })).toBe("review")
+    expect(workerRunOutcome({ status: "running", pendingApprovalCount: 0 })).toBe("active")
+  })
+
+  test("shows the recorded failure and still supports older runs without one", () => {
+    expect(
+      terminalRunLines({
+        status: "failed",
+        terminalReason: "execution_error",
+        failure: { code: "unsupported_encoding", message: "Invalid UTF-8 in legacy.txt" },
+      }),
+    ).toEqual([
+      "Run failed (execution_error).",
+      "Failure code: unsupported_encoding",
+      "Failure: Invalid UTF-8 in legacy.txt",
+    ])
+    expect(terminalRunLines({ status: "failed", terminalReason: "execution_error" })).toEqual([
+      "Run failed (execution_error).",
+    ])
+  })
+})
 
 const base = {
   agent: "claude" as const,

@@ -112,6 +112,19 @@ export function terminalRunLines(snapshot: Pick<RunSnapshot, "status" | "termina
   ]
 }
 
+export function workerRunOutcome(snapshot: Pick<RunSnapshot, "status" | "pendingApprovalCount">) {
+  switch (snapshot.status) {
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return "terminal"
+    case "waiting_approval":
+      return "review"
+    default:
+      return snapshot.pendingApprovalCount > 0 ? "review" : "active"
+  }
+}
+
 /** Resolves true on Enter/any key, false on Ctrl-C. */
 async function waitForConfirmation(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -398,38 +411,40 @@ export const WorkerCommand = cmd({
             spinner.start(progress)
             for (;;) {
               const snapshot = await RunGateway.getSnapshot(created.runId)
-              const nextProgress = snapshot.currentStep?.title ?? `Run ${snapshot.status.replaceAll("_", " ")}`
-              if (nextProgress !== progress && snapshot.status !== "waiting_approval") {
-                spinner.stop(progress)
-                progress = nextProgress
-                spinner.start(progress)
+              const outcome = workerRunOutcome(snapshot)
+              if (outcome === "terminal") {
+                const [headline, ...details] = terminalRunLines(snapshot)
+                spinner.stop(headline, snapshot.status === "completed" ? 0 : 1)
+                for (const line of details) UI.println(line)
+                if (snapshot.status !== "completed") process.exitCode = 1
+                return
               }
-              if (snapshot.status === "waiting_approval" || snapshot.pendingApprovalCount > 0) {
-                spinner.stop("Worker finished and DAX verification completed")
+              if (outcome === "review") {
                 const approvals = await RunGateway.getApprovals(created.runId)
-                const approval = approvals.find((item) => item.status === "pending")
-                UI.println(`${EOL}Kernel diff is ready for review.`)
-                UI.println("DAX verification receipts were recorded before this review gate.")
+                const approval = approvals.find((item) => item.type === "patch_apply" && item.status === "pending")
+                spinner.stop()
                 if (approval) {
+                  UI.println(`${EOL}Saved patch is awaiting review.`)
+                  UI.println(`Review the patch and verification evidence: dax session show ${created.runId}`)
                   UI.println(
                     `Approve with: dax approvals resolve ${approval.approvalId} --run ${created.runId} --decision approve`,
                   )
                   UI.println(
                     `Deny with:    dax approvals resolve ${approval.approvalId} --run ${created.runId} --decision deny`,
                   )
+                  UI.println(`After approving, create a local branch with: dax worker branch ${created.runId}`)
                 } else {
-                  UI.println(`List approvals: dax approvals --session ${created.runId}`)
+                  UI.println(`${EOL}Run ${created.runId} reached an approval gate.`)
+                  UI.println(`Check current approvals: dax approvals --session ${created.runId}`)
+                  UI.println(`Inspect the run: dax session show ${created.runId}`)
                 }
-                UI.println(`Inspect the run: dax session show ${created.runId}`)
-                UI.println(`After approving, create a local branch with: dax worker branch ${created.runId}`)
                 return
               }
-              if (["completed", "failed", "cancelled"].includes(snapshot.status)) {
-                const reason = snapshot.terminalReason ? ` (${snapshot.terminalReason})` : ""
-                spinner.stop(`Run ${snapshot.status}${reason}`, snapshot.status === "completed" ? 0 : 1)
-                UI.println(EOL + terminalRunLines(snapshot).join(EOL))
-                if (snapshot.status !== "completed") process.exitCode = 1
-                return
+              const nextProgress = snapshot.currentStep?.title ?? `Run ${snapshot.status.replaceAll("_", " ")}`
+              if (nextProgress !== progress) {
+                spinner.stop(progress)
+                progress = nextProgress
+                spinner.start(progress)
               }
               if (Date.now() > deadline) {
                 spinner.stop("Run is still active", 1)
