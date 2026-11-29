@@ -206,6 +206,7 @@ test("web review reads a project's durable worker review and serves the browser 
         timeoutMs: expect.any(Number),
         allowedPaths: { values: expect.any(Array) },
         network: null,
+        sandbox: null,
       },
       approvals: [
         {
@@ -238,7 +239,11 @@ test("web review reads a project's durable worker review and serves the browser 
         )
       expect(await (await chatRequest("")).json()).toEqual([])
       expect((await chatRequest("", { method: "POST" }, false)).status).toBe(403)
-      expect(await (await read("/review/project")).json()).toMatchObject({ canChat: false, canStartRuns: false })
+      expect(await (await read("/review/project")).json()).toMatchObject({
+        canChat: false,
+        canStartRuns: false,
+        trust: { state: "nothing_to_trust", command: "dax trust" },
+      })
       expect(await (await read("/review/account")).json()).toEqual({ access: "read-only", operator: null })
       expect((await read("/review/extensions")).status).toBe(403)
       expect((await read("/review/extensions/skill?name=fixture")).status).toBe(403)

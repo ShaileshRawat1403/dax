@@ -6,6 +6,8 @@ import { z } from "zod"
 import { Instance } from "@/project/instance"
 import { InstanceBootstrap } from "@/project/bootstrap"
 import { Project } from "@/project/project"
+import * as ProjectTrust from "@/project/trust"
+import { Config } from "@/config/config"
 import { getSecrets } from "@/secrets/secrets-loader"
 import { ExternalWorkerId } from "@/worker/worker-adapter"
 import { buildGovernedWorkerRunRequest } from "../worker-launch-request"
@@ -44,6 +46,41 @@ const launchInput = z
     modelName: z.string().trim().min(1).max(512).optional(),
   })
   .strict()
+
+/**
+ * Project trust as the browser may see it. Counts are always shown; names only
+ * to an authenticated operator, and never full paths or file contents.
+ */
+async function projectTrust(signedIn: boolean) {
+  const root = ProjectTrust.root(Instance.worktree, Instance.directory)
+  // Loading config is what records the withheld set for this root.
+  await Config.get()
+  const withheld = ProjectTrust.withheldFor(root)
+  const command = "dax trust"
+  if (!withheld) return { state: "unknown" as const, command }
+  const plugins = [
+    // A package specifier can carry credentials in a URL; never send them.
+    ...withheld.plugins
+      .filter((plugin) => !plugin.startsWith("file://"))
+      .map((plugin) => plugin.replace(/\/\/[^/@\s]*@/g, "//")),
+    ...withheld.pluginFiles.map((entry) => path.basename(ProjectTrust.describeToolEntry(entry).file)),
+  ]
+  const tools = withheld.tools.map((entry) => path.basename(ProjectTrust.describeToolEntry(entry).file))
+  const install = withheld.install.map((directory) => path.relative(root, directory) || ".")
+  const counts = { plugins: plugins.length, mcp: withheld.mcp.length, install: install.length, tools: tools.length }
+  const incomplete = Boolean(withheld.toolScanFailure || withheld.pluginScanFailure)
+  if (ProjectTrust.isEmpty(withheld) && !incomplete) {
+    const record = await ProjectTrust.status(root).catch(() => undefined)
+    return { state: record ? ("trusted" as const) : ("nothing_to_trust" as const), command }
+  }
+  return {
+    state: "withheld" as const,
+    command,
+    counts,
+    incomplete,
+    ...(signedIn ? { names: { plugins, mcp: [...withheld.mcp], install, tools } } : {}),
+  }
+}
 
 export function WebReviewRoutes() {
   return new Hono()
@@ -124,6 +161,7 @@ export function WebReviewRoutes() {
         git: Instance.project.vcs === "git",
         canStartRuns: canWrite,
         canChat: canWrite,
+        trust: await projectTrust(canWrite),
       })
     })
     .post("/runs", async (c) => {

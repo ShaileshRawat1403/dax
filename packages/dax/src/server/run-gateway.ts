@@ -1403,6 +1403,13 @@ export namespace RunGateway {
                 mode: projection.workerEvidence.sandbox.network,
                 enforcement: projection.workerEvidence.sandbox.egressEnforcement,
                 hosts: projection.workerEvidence.sandbox.egressAllowHosts,
+                deniedCount: projection.workerEvidence.egressDenialCount,
+              }
+            : null,
+          sandbox: projection.workerEvidence.sandbox
+            ? {
+                provider: projection.workerEvidence.sandbox.provider,
+                filesystem: projection.workerEvidence.sandbox.filesystem,
               }
             : null,
         },

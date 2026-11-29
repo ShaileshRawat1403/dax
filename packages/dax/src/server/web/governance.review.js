@@ -159,3 +159,87 @@ export function waitingRefreshDelay(waitingForMs) {
   if (waitingForMs < 5 * 60_000) return 15_000
   return 30_000
 }
+
+/* ---------- Safeguards ---------- */
+
+/** A time limit in plain words: "45 s", "30 min", "2 h", "1 h 30 min". */
+export function formatLimit(ms) {
+  if (!(ms > 0)) return undefined
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds} s`
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest ? `${hours} h ${rest} min` : `${hours} h`
+}
+
+const networkModes = { none: "Blocked", "localhost-only": "Local only", full: "Open" }
+
+function trustItem(trust) {
+  const item = { label: "Project trust", command: trust?.command ?? "dax trust" }
+  switch (trust?.state) {
+    case "trusted":
+      return { ...item, value: "Trusted", command: undefined }
+    case "nothing_to_trust":
+      return { ...item, value: "Nothing to trust", command: undefined }
+    case "withheld": {
+      const counts = trust.counts ?? {}
+      const parts = [
+        counts.plugins ? plural(counts.plugins, "plugin") : "",
+        counts.mcp ? plural(counts.mcp, "local MCP server") : "",
+        counts.install ? plural(counts.install, "install script") : "",
+        counts.tools ? plural(counts.tools, "tool file") : "",
+      ].filter(Boolean)
+      const value = parts.length ? `Withheld: ${parts.join(", ")}` : "Withheld"
+      const names = trust.names
+        ? [...trust.names.plugins, ...trust.names.mcp, ...trust.names.install, ...trust.names.tools]
+        : undefined
+      return {
+        ...item,
+        value: trust.incomplete ? `${value}. Some files could not be read` : value,
+        tone: "warn",
+        names,
+        hint: names
+          ? "These stay off until you review them with dax trust."
+          : "Names are shown when the local server is authenticated.",
+      }
+    }
+    default:
+      return { ...item, value: "Not checked for this project yet" }
+  }
+}
+
+/**
+ * The safeguards that stay visible on every run: risk, time limit, sandbox,
+ * network evidence and project trust. Missing sandbox evidence is a warning.
+ */
+export function safeguardItems(safeguards, trust) {
+  const items = []
+  if (safeguards) {
+    const risk = riskLevel(safeguards.risk)
+    items.push({
+      label: "Risk",
+      value: `${risk[0].toUpperCase()}${risk.slice(1)}`,
+      tone: risk === "high" || risk === "critical" ? "warn" : undefined,
+    })
+    const limit = formatLimit(safeguards.timeoutMs)
+    if (limit) items.push({ label: "Time limit", value: limit })
+    const sandbox = safeguards.sandbox
+    const network = safeguards.network
+    if (sandbox || network) {
+      const where = sandbox?.filesystem === "checkout-write-only" ? ", checkout writes only" : ""
+      items.push({ label: "Sandbox", value: `${sandbox?.provider ?? "Recorded"}${where}` })
+    } else items.push({ label: "Sandbox", value: "No sandbox evidence recorded", tone: "warn" })
+    if (network) {
+      const parts = [networkModes[network.mode] ?? network.mode]
+      if (network.enforcement === "cooperative-proxy") parts.push("filtered by proxy")
+      const hosts = (network.hosts?.values?.length ?? 0) + (network.hosts?.omittedCount ?? 0)
+      if (hosts) parts.push(`${plural(hosts, "allowed host")}`)
+      if (network.deniedCount) parts.push(`${plural(network.deniedCount, "blocked request")}`)
+      items.push({ label: "Network", value: parts.join(", "), tone: network.mode === "full" ? "warn" : undefined })
+    } else items.push({ label: "Network", value: "No network evidence recorded", tone: "warn" })
+  }
+  items.push(trustItem(trust))
+  return items
+}

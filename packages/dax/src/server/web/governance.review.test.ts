@@ -161,3 +161,76 @@ test("a waiting run is checked every 5 seconds at first and at most every 30 sec
   expect(governance.waitingRefreshDelay(24 * 60 * 60_000)).toBe(30_000)
   expect(governance.waitingRefreshDelay(Number.NaN)).toBe(5_000)
 })
+
+test("time limits read in plain units", () => {
+  expect(governance.formatLimit(45_000)).toBe("45 s")
+  expect(governance.formatLimit(1_800_000)).toBe("30 min")
+  expect(governance.formatLimit(7_200_000)).toBe("2 h")
+  expect(governance.formatLimit(5_400_000)).toBe("1 h 30 min")
+  expect(governance.formatLimit(0)).toBeUndefined()
+})
+
+const sandboxed = {
+  risk: "medium",
+  timeoutMs: 1_800_000,
+  sandbox: { provider: "bubblewrap", filesystem: "checkout-write-only" },
+  network: {
+    mode: "localhost-only",
+    enforcement: "cooperative-proxy",
+    hosts: { values: ["registry.npmjs.org"], omittedCount: 0 },
+    deniedCount: 2,
+  },
+}
+
+test("safeguards show risk, time limit, sandbox, network and trust", () => {
+  expect(governance.safeguardItems(sandboxed, { state: "trusted", command: "dax trust" })).toEqual([
+    { label: "Risk", value: "Medium", tone: undefined },
+    { label: "Time limit", value: "30 min" },
+    { label: "Sandbox", value: "bubblewrap, checkout writes only" },
+    {
+      label: "Network",
+      value: "Local only, filtered by proxy, 1 allowed host, 2 blocked requests",
+      tone: undefined,
+    },
+    { label: "Project trust", value: "Trusted", command: undefined },
+  ])
+})
+
+test("missing sandbox and network evidence are warnings", () => {
+  const items = governance.safeguardItems({ risk: "critical", timeoutMs: 0, sandbox: null, network: null }, undefined)
+  expect(items).toEqual([
+    { label: "Risk", value: "Critical", tone: "warn" },
+    { label: "Sandbox", value: "No sandbox evidence recorded", tone: "warn" },
+    { label: "Network", value: "No network evidence recorded", tone: "warn" },
+    { label: "Project trust", value: "Not checked for this project yet", command: "dax trust" },
+  ])
+})
+
+test("withheld trust shows counts always and names only when the server sends them", () => {
+  const counts = { plugins: 1, mcp: 2, install: 0, tools: 1 }
+  const [readOnly]: Array<Record<string, unknown>> = governance
+    .safeguardItems(undefined, { state: "withheld", command: "dax trust", counts, incomplete: false })
+    .slice(-1)
+  expect(readOnly).toEqual({
+    label: "Project trust",
+    value: "Withheld: 1 plugin, 2 local MCP servers, 1 tool file",
+    tone: "warn",
+    command: "dax trust",
+    names: undefined,
+    hint: "Names are shown when the local server is authenticated.",
+  })
+  const [signedIn]: Array<{ names?: string[]; value: string }> = governance
+    .safeguardItems(undefined, {
+      state: "withheld",
+      command: "dax trust",
+      counts,
+      incomplete: true,
+      names: { plugins: ["audit-plugin"], mcp: ["local-db", "files"], install: [], tools: ["deploy.ts"] },
+    })
+    .slice(-1)
+  expect(signedIn.names).toEqual(["audit-plugin", "local-db", "files", "deploy.ts"])
+  expect(signedIn.value).toEndWith("Some files could not be read")
+  expect(governance.safeguardItems(undefined, { state: "nothing_to_trust", command: "dax trust" })).toEqual([
+    { label: "Project trust", value: "Nothing to trust", command: undefined },
+  ])
+})

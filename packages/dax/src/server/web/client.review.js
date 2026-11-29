@@ -26,7 +26,13 @@ import {
 } from "/review/model.js"
 
 import { createChat } from "/review/chat.js"
-import { decisionBrief, decisionNotice, isReviewEvent, waitingRefreshDelay } from "/review/governance.js"
+import {
+  decisionBrief,
+  decisionNotice,
+  isReviewEvent,
+  safeguardItems,
+  waitingRefreshDelay,
+} from "/review/governance.js"
 
 const byId = (id) => document.getElementById(id)
 const tabs = [...document.querySelectorAll("[data-view]")]
@@ -917,30 +923,61 @@ function setMode(mode) {
 }
 
 function renderSafeguards(safeguards) {
+  renderSafeguardStrip(safeguards)
   const panel = byId("run-safeguards")
   const list = byId("safeguard-values")
-  panel.hidden = !safeguards
   list.replaceChildren()
-  if (!safeguards) return
   const add = (label, value) => list.append(node("dt", label), node("dd", value))
   const addList = (label, records) => {
     if (!records?.values.length) return
     const extra = records.omittedCount ? ` · ${records.omittedCount} more` : ""
     add(label, records.values.join(", ") + extra)
   }
-  addList("Allowed paths", safeguards.allowedPaths)
-  addList("Excluded paths", safeguards.forbiddenPaths)
-  addList("Required checks", safeguards.checks)
-  if (safeguards.risk) add("Risk", safeguards.risk)
-  if (safeguards.timeoutMs > 0) add("Time limit", formatDuration(safeguards.timeoutMs))
-  const network = safeguards.network
-  if (network) {
-    const mode = network.mode === "none" ? "Blocked" : network.mode === "full" ? "Available" : network.mode
-    add("Worker network", network.enforcement ? `${mode} · ${network.enforcement.replaceAll("_", " ")}` : mode)
-    addList("Recorded allowed hosts", network.hosts)
-  } else {
-    add("Worker network", "No sandbox evidence recorded")
+  if (safeguards) {
+    addList("Allowed paths", safeguards.allowedPaths)
+    addList("Excluded paths", safeguards.forbiddenPaths)
+    addList("Required checks", safeguards.checks)
+    addList("Recorded allowed hosts", safeguards.network?.hosts)
   }
+  // Risk, time limit, sandbox, network and trust stay visible in the strip above.
+  panel.querySelector("summary").textContent = "Scope and checks"
+  panel.hidden = list.childElementCount === 0
+}
+
+/** Safeguards that are always visible on a run. Warnings cannot be hidden. */
+function renderSafeguardStrip(safeguards) {
+  let strip = byId("gov-safeguards")
+  if (!strip) {
+    strip = node("section", undefined, "gov-safeguards")
+    strip.id = "gov-safeguards"
+    strip.setAttribute("aria-labelledby", "gov-safeguards-title")
+    byId("run-safeguards").before(strip)
+  }
+  strip.hidden = !safeguards
+  strip.replaceChildren()
+  if (!safeguards) return
+  const title = node("h3", "Safeguards", "visually-hidden")
+  title.id = "gov-safeguards-title"
+  const list = node("dl", undefined, "gov-safeguard-list")
+  for (const item of safeguardItems(safeguards, project?.trust)) {
+    const wrap = node("div", undefined, "gov-safeguard")
+    if (item.tone) wrap.dataset.tone = item.tone
+    const value = node("dd")
+    if (item.tone === "warn") {
+      value.append(icon("info"), node("span", "Warning: ", "visually-hidden"))
+    }
+    value.append(node("span", item.value))
+    wrap.append(node("dt", item.label), value)
+    if (item.names?.length) wrap.append(node("dd", item.names.join(", "), "gov-safeguard-names"))
+    if (item.hint) wrap.append(node("dd", item.hint, "gov-safeguard-hint"))
+    if (item.command) {
+      const command = node("dd", undefined, "gov-safeguard-command")
+      command.append(commandBlock(item.command, "safeguard"))
+      wrap.append(command)
+    }
+    list.append(wrap)
+  }
+  strip.append(title, list)
 }
 
 function renderRun(run) {
@@ -2061,6 +2098,8 @@ async function loadProject() {
     renderHome()
   }
   if (route.section === "governance" && conversation.dataset.mode === "project") renderGovernance()
+  if (selectedRun && conversation.dataset.mode === "run")
+    preservingPlace(() => renderSafeguardStrip(selectedRun.safeguards))
 }
 
 /* ---------- Composer: start a governed task in place ---------- */

@@ -3458,3 +3458,73 @@ button.tray-chip[aria-expanded="true"] {
 .gov-decided {
   font-weight: 600;
 }
+
+/* ---------- Governance: safeguards strip ---------- */
+.gov-safeguards {
+  margin-top: 10px;
+}
+.gov-safeguards[hidden] {
+  display: none;
+}
+.gov-safeguard-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.gov-safeguard {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.gov-safeguard[data-tone="warn"] {
+  background: var(--gov-warn-soft);
+}
+.gov-safeguard dt {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.gov-safeguard dd {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.gov-safeguard[data-tone="warn"] dd .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gov-warn);
+}
+.gov-safeguard-names {
+  color: var(--text-2);
+  font: 12px var(--mono);
+}
+.gov-safeguard-hint {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.gov-safeguard-command {
+  margin-top: 4px !important;
+}
+.gov-safeguard-command .command {
+  width: 100%;
+}
+.gov-safeguard:has(.gov-safeguard-command),
+.gov-safeguard:has(.gov-safeguard-names) {
+  grid-column: 1 / -1;
+}
+@media (max-width: 759px) {
+  .gov-safeguard-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (forced-colors: active) {
+  .gov-safeguard {
+    border: 1px solid CanvasText;
+  }
+}
