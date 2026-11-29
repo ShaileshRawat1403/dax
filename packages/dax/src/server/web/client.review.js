@@ -939,139 +939,6 @@ const connectionLabels = {
   needs_client_registration: "Registration required",
 }
 
-function connectionEditor(server) {
-  const editor = node("details", undefined, "extension-disclosure")
-  editor.append(node("summary", server ? "Edit server" : "Add server"))
-  const form = node("form", undefined, "extension-editor")
-  const name = node("input", undefined, "skill-search")
-  name.required = true
-  name.value = server?.name ?? ""
-  name.readOnly = Boolean(server)
-  name.pattern = "[A-Za-z0-9][A-Za-z0-9_\\-]{0,63}"
-  const address = node("input", undefined, "skill-search")
-  address.type = "url"
-  address.required = true
-  address.value = server?.url ?? ""
-  address.placeholder = "https://example.com/mcp"
-  for (const [title, field] of [
-    ["Server name", name],
-    ["MCP server URL", address],
-  ]) {
-    const label = node("label", title, "extension-field")
-    label.append(field)
-    form.append(label)
-  }
-  const actions = node("div", undefined, "extension-item-head")
-  const save = node("button", server ? "Save changes" : "Add MCP server", "button")
-  save.type = "submit"
-  actions.append(save)
-  const feedback = node("p", undefined, "hint")
-  feedback.setAttribute("role", "status")
-  feedback.hidden = true
-  async function persist(body) {
-    for (const button of actions.querySelectorAll("button")) button.disabled = true
-    feedback.hidden = false
-    feedback.textContent = "Saving…"
-    try {
-      await read("/review/extensions/definition", undefined, body)
-      await load()
-      announce(body.action === "remove" ? "MCP server removed" : "MCP server saved")
-    } catch (error) {
-      feedback.textContent = error.message
-      for (const button of actions.querySelectorAll("button")) button.disabled = false
-    }
-  }
-  form.addEventListener("submit", (event) => {
-    event.preventDefault()
-    persist({ name: name.value, url: address.value, action: server ? "edit" : "add" })
-  })
-  if (server) {
-    const remove = node("button", "Remove server", "button")
-    remove.type = "button"
-    let confirm = false
-    remove.addEventListener("click", () => {
-      if (confirm) {
-        persist({ name: server.name, action: "remove" })
-      } else {
-        confirm = true
-        feedback.hidden = false
-        feedback.textContent = "Removing this server also clears its stored sign-in."
-        remove.textContent = "Confirm removal"
-      }
-    })
-    form.addEventListener("input", () => {
-      confirm = false
-      remove.textContent = "Remove server"
-      feedback.hidden = true
-    })
-    editor.addEventListener("toggle", () => {
-      if (!editor.open) {
-        confirm = false
-        remove.textContent = "Remove server"
-        feedback.hidden = true
-      }
-    })
-    actions.append(remove)
-  }
-  form.append(actions, feedback)
-  editor.append(form)
-  return editor
-}
-
-function oauthControl(server) {
-  const region = node("div", undefined, "extension-oauth")
-  const start = node("button", "Sign in with OAuth", "button")
-  start.type = "button"
-  const link = node("a", "Open sign-in page", "button")
-  link.target = "_blank"
-  link.rel = "noopener noreferrer"
-  link.hidden = true
-  const feedback = node("p", undefined, "hint")
-  feedback.setAttribute("role", "status")
-  feedback.hidden = true
-  region.append(start, link, feedback)
-  async function poll() {
-    if (!region.isConnected) return
-    try {
-      const { status } = await read("/review/extensions/oauth?" + new URLSearchParams({ name: server.name }))
-      if (status === "pending") {
-        globalThis.setTimeout(poll, 1000)
-        return
-      }
-      if (status === "connected") {
-        await load()
-        announce("OAuth sign-in completed")
-        return
-      }
-      throw new Error("Sign-in did not complete. Try again.")
-    } catch (error) {
-      start.disabled = false
-      link.hidden = true
-      feedback.textContent = error.message
-    }
-  }
-  start.addEventListener("click", async () => {
-    start.disabled = true
-    feedback.hidden = false
-    feedback.textContent = "Preparing sign-in…"
-    try {
-      const { authorizationUrl } = await read("/review/extensions/oauth", undefined, { name: server.name })
-      if (authorizationUrl) {
-        const url = new URL(authorizationUrl)
-        if (!["http:", "https:"].includes(url.protocol)) throw new Error("Invalid sign-in address.")
-        link.href = url.href
-        link.hidden = false
-        feedback.textContent = "Open the sign-in page, then return here."
-      }
-      poll()
-    } catch (error) {
-      start.disabled = false
-      feedback.textContent = error.message
-    }
-  })
-  return region
-}
-
 function renderConnection(server) {
   const row = node("article", undefined, "extension-item")
   const header = node("div", undefined, "extension-item-head")
@@ -1090,9 +957,6 @@ function renderConnection(server) {
   catalog.setAttribute("aria-live", "polite")
   details.append(summary, catalog)
   row.append(header, message, details)
-  if (server.url) {
-    row.append(node("p", server.url, "project-path"), oauthControl(server), connectionEditor(server))
-  }
   let status = server.status
   let catalogRequest
 
@@ -1181,7 +1045,7 @@ function renderPlugins(data) {
   const body = byId("project-body")
   const connections = projectCard("MCP connections", "terminal")
   connections.classList.add("extensions-wide")
-  connections.append(node("p", "Manage remote MCP servers for this project.", "hint"), connectionEditor())
+  connections.append(node("p", "Connect or disconnect configured servers for this running workspace.", "hint"))
   if (!data.servers.length) connections.append(node("p", "No MCP servers configured.", "hint"))
   const servers = [...data.servers].sort((left, right) => left.name.localeCompare(right.name))
   for (const server of servers) connections.append(renderConnection(server))

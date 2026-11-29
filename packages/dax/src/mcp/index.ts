@@ -18,7 +18,6 @@ import { withTimeout } from "@/util/timeout"
 import { validIssuer, McpOAuthProvider } from "./oauth-provider"
 import { McpOAuthCallback } from "./oauth-callback"
 import { McpAuth } from "./auth"
-import { ProjectMcpServers } from "./project-servers"
 import { BusEvent } from "../bus/bus-event"
 import { Bus } from "@/bus"
 import { TuiEvent } from "@/cli/cmd/tui/event"
@@ -271,12 +270,7 @@ export namespace MCP {
 
   // Store transports for OAuth servers to allow finishing auth
   type TransportWithAuth = StreamableHTTPClientTransport | SSEClientTransport
-  const pendingOAuthTransports = Instance.state(
-    () => new Map<string, TransportWithAuth>(),
-    async (transports) => {
-      await Promise.allSettled([...transports.values()].map((transport) => transport.close()))
-    },
-  )
+  const pendingOAuthTransports = new Map<string, TransportWithAuth>()
 
   // Prompt cache types
   type PromptInfo = Awaited<ReturnType<MCPClient["listPrompts"]>>["prompts"][number]
@@ -290,7 +284,7 @@ export namespace MCP {
   const state = Instance.state(
     async () => {
       const cfg = await Config.get()
-      const config = await ProjectMcpServers.effective(cfg)
+      const config = cfg.mcp ?? {}
       const clients: Record<string, MCPClient> = {}
       const status: Record<string, Status> = {}
       const s: State = {
@@ -342,6 +336,7 @@ export namespace MCP {
           }),
         ),
       )
+      pendingOAuthTransports.clear()
     },
   )
 
@@ -469,7 +464,7 @@ export namespace MCP {
 
       if (!oauthDisabled) {
         authProvider = new McpOAuthProvider(
-          await ProjectMcpServers.credentialName(key),
+          key,
           mcp.url,
           {
             clientId: oauthConfig?.clientId,
@@ -538,7 +533,7 @@ export namespace MCP {
               }).catch((e) => log.debug("failed to show toast", { error: e }))
             } else {
               // Store transport for later finishAuth call
-              pendingOAuthTransports().set(key, transport)
+              pendingOAuthTransports.set(key, transport)
               status = { status: "needs_auth" as const }
               // Show toast for needs_auth
               Bus.publish(TuiEvent.ToastShow, {
@@ -666,7 +661,7 @@ export namespace MCP {
   export async function status() {
     const s = await state()
     const cfg = await Config.get()
-    const config = await ProjectMcpServers.effective(cfg)
+    const config = cfg.mcp ?? {}
     const result: Record<string, Status> = {}
 
     // Include all configured MCPs from config, not just connected ones
@@ -695,7 +690,7 @@ export namespace MCP {
    */
   export async function connect(name: string) {
     const cfg = await Config.get()
-    const config = await ProjectMcpServers.effective(cfg)
+    const config = cfg.mcp ?? {}
     const mcp = config[name]
     if (!mcp) {
       log.error("MCP config not found", { name })
@@ -740,7 +735,7 @@ export namespace MCP {
     const ownerDirectory = Instance.directory
     const s = await state()
     const cfg = await Config.get()
-    const config = await ProjectMcpServers.effective(cfg)
+    const config = cfg.mcp ?? {}
     const clientsSnapshot = { ...s.clients }
     const defaultTimeout = cfg.experimental?.mcp_timeout
 
@@ -1053,7 +1048,7 @@ export namespace MCP {
    */
   export async function startAuth(mcpName: string): Promise<{ authorizationUrl: string }> {
     const cfg = await Config.get()
-    const mcpConfig = (await ProjectMcpServers.effective(cfg))[mcpName]
+    const mcpConfig = cfg.mcp?.[mcpName]
 
     if (!mcpConfig) {
       throw new Error(`MCP server not found: ${mcpName}`)
@@ -1079,14 +1074,14 @@ export namespace MCP {
     const oauthState = Array.from(crypto.getRandomValues(new Uint8Array(32)))
       .map((b) => b.toString(16).padStart(2, "0"))
       .join("")
-    await McpAuth.updateOAuthState(await ProjectMcpServers.credentialName(mcpName), oauthState)
+    await McpAuth.updateOAuthState(mcpName, oauthState)
 
     // Create a new auth provider for this flow
     // OAuth config is optional - if not provided, we'll use auto-discovery
     const oauthConfig = typeof mcpConfig.oauth === "object" ? mcpConfig.oauth : undefined
     let capturedUrl: URL | undefined
     const authProvider = new McpOAuthProvider(
-      await ProjectMcpServers.credentialName(mcpName),
+      mcpName,
       mcpConfig.url,
       {
         clientId: oauthConfig?.clientId,
@@ -1113,44 +1108,16 @@ export namespace MCP {
         version: Installation.VERSION,
       })
       await client.connect(transport)
-      await client.close()
       // If we get here, we're already authenticated
       return { authorizationUrl: "" }
     } catch (error) {
       if (error instanceof UnauthorizedError && capturedUrl) {
         // Store transport for finishAuth
-        pendingOAuthTransports().set(mcpName, transport)
+        pendingOAuthTransports.set(mcpName, transport)
         return { authorizationUrl: capturedUrl.toString() }
       }
       throw error
     }
-  }
-
-  /** Reserve the existing loopback callback before handing the URL to the browser. */
-  export async function beginBrowserAuth(name: string) {
-    const { authorizationUrl } = await startAuth(name)
-    if (!authorizationUrl) {
-      await connect(name)
-      return { authorizationUrl, completion: Promise.resolve((await status())[name]) }
-    }
-    const credential = await ProjectMcpServers.credentialName(name)
-    const oauthState = await McpAuth.getOAuthState(credential)
-    if (!oauthState) throw new Error("OAuth state is unavailable.")
-    const completion = (async () => {
-      try {
-        const code = await McpOAuthCallback.waitForCallback(oauthState)
-        if ((await McpAuth.getOAuthState(credential)) !== oauthState) throw new Error("OAuth state changed.")
-        return await finishAuth(name, code)
-      } finally {
-        if ((await McpAuth.getOAuthState(credential)) === oauthState) {
-          await McpAuth.clearOAuthState(credential)
-          const transport = pendingOAuthTransports().get(name)
-          pendingOAuthTransports().delete(name)
-          await transport?.close()
-        }
-      }
-    })()
-    return { authorizationUrl, completion }
   }
 
   /**
@@ -1167,7 +1134,7 @@ export namespace MCP {
     }
 
     // Get the state that was already generated and stored in startAuth()
-    const oauthState = await McpAuth.getOAuthState(await ProjectMcpServers.credentialName(mcpName))
+    const oauthState = await McpAuth.getOAuthState(mcpName)
     if (!oauthState) {
       throw new Error("OAuth state not found - this should not happen")
     }
@@ -1211,13 +1178,13 @@ export namespace MCP {
     const code = await callbackPromise
 
     // Validate and clear the state
-    const storedState = await McpAuth.getOAuthState(await ProjectMcpServers.credentialName(mcpName))
+    const storedState = await McpAuth.getOAuthState(mcpName)
     if (storedState !== oauthState) {
-      await McpAuth.clearOAuthState(await ProjectMcpServers.credentialName(mcpName))
+      await McpAuth.clearOAuthState(mcpName)
       throw new Error("OAuth state mismatch - potential CSRF attack")
     }
 
-    await McpAuth.clearOAuthState(await ProjectMcpServers.credentialName(mcpName))
+    await McpAuth.clearOAuthState(mcpName)
 
     // Finish auth
     return finishAuth(mcpName, code)
@@ -1227,7 +1194,7 @@ export namespace MCP {
    * Complete OAuth authentication with the authorization code.
    */
   export async function finishAuth(mcpName: string, authorizationCode: string): Promise<Status> {
-    const transport = pendingOAuthTransports().get(mcpName)
+    const transport = pendingOAuthTransports.get(mcpName)
 
     if (!transport) {
       throw new Error(`No pending OAuth flow for MCP server: ${mcpName}`)
@@ -1238,11 +1205,11 @@ export namespace MCP {
       await transport.finishAuth(authorizationCode)
 
       // Clear the code verifier after successful auth
-      await McpAuth.clearCodeVerifier(await ProjectMcpServers.credentialName(mcpName))
+      await McpAuth.clearCodeVerifier(mcpName)
 
       // Now try to reconnect
       const cfg = await Config.get()
-      const mcpConfig = (await ProjectMcpServers.effective(cfg))[mcpName]
+      const mcpConfig = cfg.mcp?.[mcpName]
 
       if (!mcpConfig) {
         throw new Error(`MCP server not found: ${mcpName}`)
@@ -1253,8 +1220,8 @@ export namespace MCP {
       }
 
       // Re-add the MCP server to establish connection
-      pendingOAuthTransports().delete(mcpName)
-      const result = await add(mcpName, { ...mcpConfig, enabled: true })
+      pendingOAuthTransports.delete(mcpName)
+      const result = await add(mcpName, mcpConfig)
 
       const statusRecord = result.status as Record<string, Status>
       return statusRecord[mcpName] ?? { status: "failed", error: "Unknown error after auth" }
@@ -1271,13 +1238,10 @@ export namespace MCP {
    * Remove OAuth credentials for an MCP server.
    */
   export async function removeAuth(mcpName: string): Promise<void> {
-    const credential = await ProjectMcpServers.credentialName(mcpName)
-    const oauthState = await McpAuth.getOAuthState(credential)
-    if (oauthState) McpOAuthCallback.cancelPending(oauthState)
-    await McpAuth.remove(credential)
-    const transport = pendingOAuthTransports().get(mcpName)
-    pendingOAuthTransports().delete(mcpName)
-    await transport?.close()
+    await McpAuth.remove(mcpName)
+    McpOAuthCallback.cancelPending(mcpName)
+    pendingOAuthTransports.delete(mcpName)
+    await McpAuth.clearOAuthState(mcpName)
     log.info("removed oauth credentials", { mcpName })
   }
 
@@ -1286,7 +1250,7 @@ export namespace MCP {
    */
   export async function supportsOAuth(mcpName: string): Promise<boolean> {
     const cfg = await Config.get()
-    const mcpConfig = (await ProjectMcpServers.effective(cfg))[mcpName]
+    const mcpConfig = cfg.mcp?.[mcpName]
     if (!mcpConfig) return false
     if (!isMcpConfigured(mcpConfig)) return false
     return mcpConfig.type === "remote" && mcpConfig.oauth !== false
@@ -1296,7 +1260,7 @@ export namespace MCP {
    * Check if an MCP server has stored OAuth tokens.
    */
   export async function hasStoredTokens(mcpName: string): Promise<boolean> {
-    const entry = await McpAuth.get(await ProjectMcpServers.credentialName(mcpName))
+    const entry = await McpAuth.get(mcpName)
     return !!entry?.tokens
   }
 
@@ -1306,11 +1270,11 @@ export namespace MCP {
    * Get the authentication status for an MCP server.
    */
   export async function getAuthStatus(mcpName: string): Promise<AuthStatus> {
-    const config = (await ProjectMcpServers.effective(await Config.get()))[mcpName]
+    const config = (await Config.get()).mcp?.[mcpName]
     if (!config || !isMcpConfigured(config) || config.type !== "remote") return "not_authenticated"
-    const entry = await McpAuth.getForUrl(await ProjectMcpServers.credentialName(mcpName), config.url)
+    const entry = await McpAuth.getForUrl(mcpName, config.url)
     if (!entry?.tokens || !validIssuer(entry.tokens.issuer)) return "not_authenticated"
-    const expired = await McpAuth.isTokenExpired(await ProjectMcpServers.credentialName(mcpName))
+    const expired = await McpAuth.isTokenExpired(mcpName)
     return expired ? "expired" : "authenticated"
   }
 }
