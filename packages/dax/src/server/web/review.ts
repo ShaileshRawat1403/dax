@@ -8,12 +8,15 @@ import { Identifier } from "@/id/id"
 import { Session } from "@/session"
 import { Storage } from "@/storage/storage"
 import { RunGateway } from "../run-gateway"
+import { WebChatRoutes } from "./chat.review"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
 // @ts-expect-error TypeScript reads these ES modules' exports; Bun's text loader supplies the default string.
 import client from "./client.review.js" with { type: "text" }
 // @ts-expect-error See above.
 import model from "./model.review.js" with { type: "text" }
+// @ts-expect-error See above.
+import chat from "./client.chat.js" with { type: "text" }
 
 // Bun honors the text import attribute at runtime. TypeScript resolves the
 // file extensions as HTML or JavaScript modules regardless of that attribute.
@@ -49,13 +52,17 @@ export function WebReviewRoutes() {
     .get("/review.css", (c) => c.body(styles, 200, { "Content-Type": "text/css; charset=utf-8" }))
     .get("/review.js", (c) => c.body(embeddedText(client), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/model.js", (c) => c.body(embeddedText(model), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
-    .get("/project", async (c) =>
-      c.json({
+    .get("/chat.js", (c) => c.body(embeddedText(chat), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
+    .route("/chats", WebChatRoutes())
+    .get("/project", async (c) => {
+      const canWrite = Boolean((await getSecrets()).serverPassword)
+      return c.json({
         repository: Instance.worktree,
         git: Instance.project.vcs === "git",
-        canStartRuns: Boolean((await getSecrets()).serverPassword),
-      }),
-    )
+        canStartRuns: canWrite,
+        canChat: canWrite,
+      })
+    })
     .post("/runs", async (c) => {
       const origin = c.req.header("origin")
       if (origin && origin !== new URL(c.req.url).origin) return c.json({ error: "Use the DAX workspace origin." }, 403)

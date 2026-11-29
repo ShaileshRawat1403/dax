@@ -24,6 +24,8 @@ import {
   visiblePath,
 } from "/review/model.js"
 
+import { createChat } from "/review/chat.js"
+
 const byId = (id) => document.getElementById(id)
 const tabs = [...document.querySelectorAll("[data-view]")]
 const workspace = byId("workspace")
@@ -52,14 +54,15 @@ const openChecks = new Map()
 let eventLogOpen = false
 let openFiles = new Map()
 let reviewedRunId
+const chat = createChat({ navigate, setTitle })
 
 function readRoute() {
   const params = new URLSearchParams(location.search)
-  return {
-    run: params.get("run") ?? undefined,
-    fresh: params.has("new"),
-    section: params.get("section") === "project" ? "project" : undefined,
-  }
+  const run = params.get("run") || undefined
+  const fresh = params.has("new")
+  const section = params.get("section") === "project" ? "project" : undefined
+  const chatId = params.get("chat") || undefined
+  return { run, fresh, section, chatId, chatScreen: !run && !fresh && !section && !params.has("runs") }
 }
 
 function setTitle(base) {
@@ -224,13 +227,14 @@ function setRunFilter(filter) {
 }
 
 function syncRailCurrent() {
-  const current = route.fresh
-    ? "rail-new"
-    : route.section === "project"
-      ? "rail-project"
-      : runFilter === "attention"
-        ? "rail-queue"
-        : "rail-runs"
+  const current =
+    route.chatScreen || route.fresh
+      ? "rail-new"
+      : route.section === "project"
+        ? "rail-project"
+        : runFilter === "attention"
+          ? "rail-queue"
+          : "rail-runs"
   for (const id of ["rail-new", "rail-runs", "rail-queue", "rail-project"]) {
     if (id === current) byId(id).setAttribute("aria-current", "page")
     else byId(id).removeAttribute("aria-current")
@@ -274,7 +278,7 @@ function renderHome() {
 
 /** The highlighted run follows the requested route immediately, before its data arrives. */
 function currentRunId() {
-  if (route.fresh) return undefined
+  if (route.fresh || route.chatScreen || route.section) return undefined
   return route.run ?? selectedRun?.runId
 }
 
@@ -702,6 +706,14 @@ function setMode(mode) {
   byId("review").hidden = mode !== "run"
   byId("notice").hidden = mode !== "notice"
   byId("project-page").hidden = mode !== "project"
+  byId("chat-head").hidden = mode !== "chat"
+  byId("chat-thread").hidden = mode !== "chat"
+  byId("chat-dock").hidden = mode !== "chat"
+  byId("task-dock").hidden = mode === "chat"
+  if (mode !== "chat") {
+    chat.close()
+    chat.markCurrent()
+  }
   setTemplateMenu(false)
   syncRailCurrent()
 }
@@ -829,7 +841,8 @@ function showProject() {
 
 const shortcuts = [
   [isMac ? "⌘ K" : "Ctrl K", "Open the command palette"],
-  ["Enter", "Start the task in the composer"],
+  [isMac ? "⌘ Shift Enter" : "Ctrl Shift Enter", "Create a new conversation"],
+  ["Enter", "Send a message or start the composed task"],
   ["Shift Enter", "New line in the composer"],
   ["Esc", "Close a menu, editor, or the history panel"],
   [isMac ? "⌥ 1 2 3" : "Alt 1 2 3", "Switch review tabs: Changes, Checks, Approval"],
@@ -941,6 +954,14 @@ function showStarter() {
   setTitle("New task · DAX")
 }
 
+function showChat() {
+  selectedRun = undefined
+  lastRunSnapshot = undefined
+  setReviewVisible(false)
+  setMode("chat")
+  chat.open(route.chatId)
+}
+
 /* ---------- Loading and navigation ---------- */
 
 /**
@@ -956,14 +977,16 @@ async function load({ background = false } = {}) {
   const button = byId("refresh")
   const queueStatus = byId("queue-status")
   button.dataset.busy = "true"
+  if (wanted.chatScreen) showChat()
+  else if (conversation.dataset.mode === "chat") showNotice("Loading workspace…")
   try {
-    let selected = wanted.fresh || wanted.section ? undefined : wanted.run
+    let selected = wanted.run
     try {
       const overview = await read("/review/runs", request.signal)
       if (!request.isCurrent()) return
       const pending = overview.activeRuns.filter((run) => run.status === "waiting_approval")
       const active = overview.activeRuns.filter((run) => run.status !== "waiting_approval")
-      if (!wanted.fresh && !wanted.section)
+      if (!wanted.chatScreen && !wanted.fresh && !wanted.section)
         selected ??= pending[0]?.runId ?? active[0]?.runId ?? overview.recentRuns[0]?.runId
       const total = overview.activeRuns.length + overview.recentRuns.length
       queueStatus.textContent = total
@@ -982,8 +1005,12 @@ async function load({ background = false } = {}) {
       queueStatus.textContent = "Could not load worker runs."
       queueStatus.dataset.quiet = "false"
       queueGroups = []
-      if (!selected && !wanted.fresh)
+      if (!selected && !wanted.chatScreen && !wanted.fresh && !wanted.section)
         throw new Error("Could not load the review workspace. Refresh to try again.", { cause: error })
+    }
+    if (wanted.chatScreen) {
+      syncQueue()
+      return
     }
     if (wanted.section === "project") {
       syncQueue()
@@ -1019,7 +1046,7 @@ async function load({ background = false } = {}) {
   } catch (error) {
     if (!request.isCurrent() || error?.name === "AbortError") return
     syncQueue()
-    if (!background || !selectedRun) showNotice(error.message)
+    if (!wanted.chatScreen && (!background || !selectedRun)) showNotice(error.message)
   } finally {
     request.finish()
     if (!requests.busy) delete button.dataset.busy
@@ -1037,7 +1064,7 @@ function syncQueue() {
   preservingPlace(renderQueue)
 }
 
-function navigate(search, { focusComposer = false } = {}) {
+function navigate(search, { focusComposer = false, focusChat = false } = {}) {
   const url = "/review" + (search ? "?" + search : "")
   if (location.pathname + location.search !== url) history.pushState(null, "", url)
   route = readRoute()
@@ -1051,6 +1078,7 @@ function navigate(search, { focusComposer = false } = {}) {
   }
   focusPane("task")
   load()
+  if (route.chatScreen && focusChat) chat.focus()
 }
 
 async function loadProject() {
@@ -1060,6 +1088,7 @@ async function loadProject() {
     project = undefined
   }
   projectLoaded = true
+  chat.setProject(project)
   syncComposer()
   const name = project?.repository?.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
   const crumb = byId("project-name")
@@ -1388,7 +1417,7 @@ quickIntent.addEventListener("input", () => {
   syncComposer()
 })
 quickIntent.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
+  if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.ctrlKey || event.isComposing) return
   event.preventDefault()
   if (!quickSubmit.disabled) byId("quick-task").requestSubmit()
 })
@@ -1429,7 +1458,7 @@ function setRail(open) {
   const hadFocus = sidebar.contains(document.activeElement)
   workspace.dataset.rail = open ? "open" : "closed"
   runToggle.setAttribute("aria-expanded", String(open))
-  runToggle.setAttribute("aria-label", open ? "Hide run history" : "Show run history")
+  runToggle.setAttribute("aria-label", open ? "Hide workspace history" : "Show workspace history")
   // A closed rail is not rendered, so focus inside it would fall back to the
   // page body. Hand it to the toggle that reopens the rail.
   if (!open && hadFocus) runToggle.focus({ preventScroll: true })
@@ -1457,7 +1486,7 @@ function syncRail() {
 runToggle.addEventListener("click", () => {
   const open = workspace.dataset.rail !== "open"
   setRail(open)
-  if (open && narrowScreen.matches) byId("new-task").focus()
+  if (open && narrowScreen.matches) byId("new-chat").focus()
 })
 
 function setSearch(open, { focus = false } = {}) {
@@ -1481,11 +1510,14 @@ byId("search-toggle").addEventListener("click", () => {
   if (!open) byId("search-toggle").focus()
 })
 byId("rail-search").addEventListener("click", () => openPalette())
-byId("rail-new").addEventListener("click", () => navigate("new", { focusComposer: true }))
+byId("rail-new").addEventListener("click", () => navigate("", { focusChat: true }))
 byId("rail-runs").addEventListener("click", () => {
   setRunFilter("all")
   setRail(true)
-  if (route.fresh || route.section) navigate("")
+  if (route.chatScreen || route.fresh || route.section) {
+    navigate("runs")
+    if (narrowScreen.matches) setRail(true)
+  }
 })
 byId("rail-queue").addEventListener("click", openQueue)
 byId("rail-project").addEventListener("click", () => navigate("section=project"))
@@ -1503,8 +1535,9 @@ function openQueue() {
   const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
   if (pending.length && !pending.some((item) => item.runId === selectedRun?.runId)) {
     navigate(new URLSearchParams({ run: pending[0].runId }).toString())
-  } else if (route.fresh || route.section) {
-    navigate("")
+  } else if (route.chatScreen || route.fresh || route.section) {
+    navigate("runs")
+    if (narrowScreen.matches) setRail(true)
   }
 }
 
@@ -1621,8 +1654,10 @@ byId("run-list").addEventListener("click", (event) => {
 })
 byId("refresh").addEventListener("click", () => {
   loadProject()
+  chat.refresh()
   load()
 })
+byId("new-chat").addEventListener("click", () => chat.create())
 byId("new-task").addEventListener("click", () => navigate("new", { focusComposer: true }))
 byId("search-key").textContent = isMac ? "⌘K" : "Ctrl K"
 globalThis.addEventListener("popstate", () => {
@@ -1720,10 +1755,11 @@ function paletteCommands() {
   const dark = document.documentElement.dataset.theme !== "light"
   const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
   const commands = [
+    { label: "New chat", keywords: "start conversation message", icon: "compose", run: () => chat.create() },
     {
       label: "New task",
-      keywords: "start create compose",
-      icon: "compose",
+      keywords: "start governed worker run",
+      icon: "shield",
       run: () => navigate("new", { focusComposer: true }),
     },
     ...(pending.length
@@ -1741,10 +1777,7 @@ function paletteCommands() {
       label: "Show all runs",
       keywords: "history list",
       icon: "list",
-      run: () => {
-        setRunFilter("all")
-        setRail(true)
-      },
+      run: () => byId("rail-runs").click(),
     },
     {
       label: "Open project page",
@@ -1796,7 +1829,12 @@ function renderPalette() {
       tone: statusTone(item.status),
       run: () => navigate(new URLSearchParams({ run: item.runId }).toString()),
     }))
-  paletteItems = [...runs, ...actions]
+  const conversations = chat
+    .items()
+    .filter((item) => query && item.title.toLowerCase().includes(query.toLowerCase()))
+    .slice(0, 8)
+    .map((item) => ({ kind: "Conversations", label: item.title, icon: "sparkle", run: () => chat.openItem(item.id) }))
+  paletteItems = [...conversations, ...runs, ...actions]
   paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1))
   paletteList.replaceChildren()
   let group
@@ -1825,7 +1863,7 @@ function renderPalette() {
     paletteList.append(option)
   }
   if (!paletteItems.length) {
-    const empty = node("li", "No matching runs or actions.", "palette-empty")
+    const empty = node("li", "No matching conversations, runs or actions.", "palette-empty")
     empty.setAttribute("role", "presentation")
     paletteList.append(empty)
   }
@@ -1904,6 +1942,11 @@ function isTyping(target) {
 
 document.addEventListener("keydown", (event) => {
   if (palette.open || shortcutSheet.open) return
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === "Enter" && !event.isComposing) {
+    event.preventDefault()
+    chat.create()
+    return
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault()
     openPalette()
@@ -1979,4 +2022,5 @@ syncRailCurrent()
 syncComposer()
 growComposer()
 loadProject()
+chat.refresh()
 load()

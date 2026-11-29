@@ -5,6 +5,7 @@ import path from "node:path"
 import { compileWithRunId } from "@/execution/compiler"
 import { ContractGuardian } from "@/execution/contract-guardian"
 import { Instance } from "@/project/instance"
+import { Provider } from "@/provider/provider"
 import { Session } from "@/session"
 import * as Secrets from "@/secrets/secrets-loader"
 import { RunGateway } from "../run-gateway"
@@ -134,6 +135,7 @@ test("web review reads a project's durable worker review and serves the browser 
     expect(page.status).toBe(200)
     expect(page.headers.get("content-security-policy")).toContain("script-src 'self'")
     const html = await page.text()
+    expect(html).toContain("New chat")
     expect(html).toContain("New task")
     for (const id of [
       '<main id="main" class="panes">',
@@ -151,6 +153,7 @@ test("web review reads a project's durable worker review and serves the browser 
     ])
       expect(html).toContain(id)
     expect((await read("/review/review.js")).headers.get("content-type")).toContain("text/javascript")
+    expect((await read("/review/chat.js")).headers.get("content-type")).toContain("text/javascript")
     const model = await read("/review/model.js")
     expect(model.headers.get("content-type")).toContain("text/javascript")
     expect(await model.text()).toContain("export function milestones")
@@ -194,7 +197,24 @@ test("web review reads a project's durable worker review and serves the browser 
       runId,
       workflowClass: "worker_run",
     } as Awaited<ReturnType<typeof RunGateway.createRun>>)
+    let chatId: string | undefined
     try {
+      const chatRequest = (route: string, init?: RequestInit, authorized = true) => {
+        const headers = new Headers(init?.headers)
+        headers.set("host", "localhost:4096")
+        if (authorized) headers.set("authorization", `Basic ${btoa("dax:fixture-password")}`)
+        return app.request(`http://localhost:4096/review/chats${route}`, { ...init, headers })
+      }
+      const sendMessage = (id: string, body: object, authorized = true) =>
+        chatRequest(
+          `/${id}/message`,
+          { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+          authorized,
+        )
+      expect(await (await chatRequest("")).json()).toEqual([])
+      expect((await chatRequest("", { method: "POST" }, false)).status).toBe(403)
+      expect(await (await read("/review/project")).json()).toMatchObject({ canChat: false, canStartRuns: false })
+
       const sendTask = (body: object, authorized = false) =>
         app.request("http://localhost:4096/review/runs", {
           method: "POST",
@@ -213,6 +233,30 @@ test("web review reads a project's durable worker review and serves the browser 
       }
       expect((await sendTask(task)).status).toBe(403)
       secret.mockResolvedValue({ serverPassword: "fixture-password" } as never)
+      expect((await chatRequest("", { method: "POST" }, false)).status).toBe(401)
+      expect((await chatRequest("", { method: "POST", headers: { origin: "http://127.0.0.1:4096" } })).status).toBe(403)
+      const created = await chatRequest("", { method: "POST" })
+      expect(created.status).toBe(201)
+      const chat = await created.json()
+      chatId = chat.id
+      expect(chat.id).toMatch(/^ses_.+_webchat$/)
+      expect(chat.title).toBe("New chat")
+      expect(await (await chatRequest("")).json()).toEqual([chat])
+      expect(await (await chatRequest(`/${chat.id}`)).json()).toMatchObject({ messages: [], progress: "idle" })
+      expect((await chatRequest(`/${runId}`)).status).toBe(404)
+      expect((await sendMessage(runId, { text: "Do something" })).status).toBe(404)
+      expect((await sendMessage(chat.id, { text: "Do something", agent: "plan" })).status).toBe(400)
+      expect((await sendMessage(chat.id, { text: "Do something" }, false)).status).toBe(401)
+
+      const defaultModel = spyOn(Provider, "defaultModel").mockRejectedValue(new Error("no providers found"))
+      try {
+        expect(await (await chatRequest("/model")).json()).toEqual({ model: null })
+        expect((await sendMessage(chat.id, { text: "Say hello" })).status).toBe(422)
+        expect(await (await chatRequest(`/${chat.id}`)).json()).toMatchObject({ messages: [], progress: "idle" })
+      } finally {
+        defaultModel.mockRestore()
+      }
+
       expect((await sendTask({ ...task, repoPath: other }, true)).status).toBe(400)
       expect((await sendTask({ ...task, verification: [] }, true)).status).toBe(400)
       expect(create).not.toHaveBeenCalled()
@@ -232,7 +276,11 @@ test("web review reads a project's durable worker review and serves the browser 
       secret.mockRestore()
     }
 
+    expect(chatId).toBeDefined()
+    expect((await read(`/review/chats/${chatId}`)).status).toBe(200)
     await setLaunchDirectory(other)
+    expect((await read(`/review/chats/${chatId}`)).status).toBe(404)
+    expect(await (await read("/review/chats")).json()).toEqual([])
     expect((await read(`/review/runs/${runId}`)).status).toBe(404)
   } finally {
     await setLaunchDirectory(process.cwd())

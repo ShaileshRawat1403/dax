@@ -2731,3 +2731,185 @@ button.tray-chip[aria-expanded="true"] {
   font-size: 13px;
   color: var(--accent-text);
 }
+
+/* Conversations share the workspace rail with governed runs. */
+.sidebar-history {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0 10px;
+  scrollbar-width: thin;
+}
+.sidebar-history #run-list {
+  overflow: visible;
+}
+.history-label {
+  margin: 12px 22px 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.history-status {
+  margin: 0 22px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.history-status:empty {
+  display: none;
+}
+.sidebar-conversations {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+#chat-list {
+  display: grid;
+  gap: 2px;
+  padding: 0 12px;
+}
+.chat-link {
+  min-width: 0;
+  padding: 6px 10px 6px 14px;
+  overflow: hidden;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-link:hover,
+.chat-link[aria-current="page"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.chat-link[aria-current="page"] {
+  box-shadow: inset 2px 0 var(--accent);
+}
+.new-chat .icon {
+  color: var(--accent);
+}
+.sidebar-history .run-group {
+  margin-top: 10px;
+}
+
+.conversation[data-mode="chat"] .thread-head {
+  display: none;
+}
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 10px clamp(16px, 3vw, 32px);
+  border-bottom: 1px solid var(--line);
+}
+.chat-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 550;
+}
+.chat-kind .icon {
+  width: 14px;
+  height: 14px;
+}
+.chat-head h2 {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-head h2:focus-visible {
+  outline-offset: 3px;
+}
+.chat-empty {
+  gap: 12px;
+  margin: clamp(18px, 16vh, 130px) auto 24px;
+}
+.chat-empty .starter-mark {
+  margin-bottom: 5px;
+}
+.chat-empty p {
+  color: var(--text-2);
+}
+#chat-messages {
+  display: grid;
+  gap: 26px;
+  padding-top: 20px;
+}
+#chat-messages:empty {
+  padding-top: 0;
+}
+.chat-message {
+  max-width: 100%;
+  min-width: 0;
+}
+.chat-message[data-role="user"] {
+  justify-self: end;
+  max-width: min(88%, 610px);
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--surface);
+}
+.chat-message-author {
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.chat-message[data-role="assistant"] .chat-message-author {
+  color: var(--accent);
+}
+.chat-message-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.chat-message-text + .chat-message-text {
+  margin-top: 0.75em;
+}
+.chat-progress,
+.chat-message-error {
+  margin-top: 12px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.chat-model,
+.chat-keys {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-model {
+  padding-inline: 12px;
+}
+.chat-keys {
+  margin-right: 8px;
+}
+.chat-dock {
+  padding-top: 10px;
+}
+.chat-dock .composer {
+  margin-top: 0;
+}
+
+@media (max-width: 759px) {
+  .chat-head {
+    min-height: 48px;
+    gap: 10px;
+  }
+  .chat-keys {
+    display: none;
+  }
+}

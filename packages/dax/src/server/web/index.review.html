@@ -133,13 +133,13 @@
           type="button"
           aria-controls="run-sidebar"
           aria-expanded="false"
-          aria-label="Run history"
-          title="Run history"
+          aria-label="Workspace history"
+          title="Workspace history"
         >
           <svg class="icon" aria-hidden="true"><use href="#i-sidebar" /></svg>
         </button>
         <nav class="rail-nav" aria-label="Sections">
-          <button id="rail-new" class="icon-button rail-item" type="button" aria-label="Home: new task" title="Home">
+          <button id="rail-new" class="icon-button rail-item" type="button" aria-label="Chat home" title="Chat home">
             <svg class="icon" aria-hidden="true"><use href="#i-home" /></svg>
           </button>
           <button id="rail-runs" class="icon-button rail-item" type="button" aria-label="All runs" title="All runs">
@@ -184,7 +184,7 @@
         </button>
       </header>
 
-      <aside id="run-sidebar" class="sidebar" aria-label="Worker runs">
+      <aside id="run-sidebar" class="sidebar" aria-label="Workspace history">
         <div class="sidebar-top">
           <button id="nav-back" class="icon-button" type="button" aria-label="Back" title="Back">
             <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
@@ -225,8 +225,11 @@
           <kbd id="search-key" aria-hidden="true">⌘K</kbd>
         </div>
         <div class="sidebar-nav">
+          <button id="new-chat" class="nav-row new-chat" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg><span>New chat</span>
+          </button>
           <button id="new-task" class="nav-row" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg><span>New task</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span>New task</span>
           </button>
           <button id="next-review" class="nav-row" type="button" hidden>
             <span class="nav-dot" aria-hidden="true"></span><span>Next review</span
@@ -240,10 +243,18 @@
           <button type="button" data-filter="bad" aria-pressed="false">Failed</button>
           <button type="button" data-filter="good" aria-pressed="false">Done</button>
         </div>
-        <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
-        <nav id="run-list" aria-label="Run history">
-          <div class="skeleton-list" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-        </nav>
+        <div class="sidebar-history">
+          <section class="sidebar-conversations" aria-labelledby="conversations-label">
+            <h2 id="conversations-label" class="history-label">Conversations</h2>
+            <p id="chat-list-status" class="history-status" role="status">Loading conversations…</p>
+            <nav id="chat-list" aria-label="Conversations"></nav>
+          </section>
+          <h2 class="history-label">Governed worker runs</h2>
+          <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
+          <nav id="run-list" aria-label="Run history">
+            <div class="skeleton-list" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          </nav>
+        </div>
       </aside>
       <div id="rail-scrim" class="rail-scrim" aria-hidden="true"></div>
 
@@ -275,8 +286,23 @@
               </button>
             </div>
           </header>
+          <header id="chat-head" class="chat-head" hidden>
+            <span class="chat-kind"
+              ><svg class="icon" aria-hidden="true"><use href="#i-sparkle" /></svg>Conversation</span
+            >
+            <h2 id="chat-title" tabindex="-1">Chat</h2>
+          </header>
           <div class="conversation-scroll">
             <div class="conversation-content">
+              <section id="chat-thread" aria-labelledby="chat-title" hidden>
+                <div id="chat-empty" class="starter chat-empty">
+                  <span class="starter-mark" aria-hidden="true"></span>
+                  <h2>What’s on your mind?</h2>
+                  <p>Ask DAX a question or talk through a task.</p>
+                </div>
+                <div id="chat-messages"></div>
+                <p id="chat-progress" class="chat-progress" role="status" hidden></p>
+              </section>
               <div id="notice" class="notice" role="status">
                 <div class="skeleton-thread" aria-hidden="true"><span></span><span></span><span></span></div>
                 <span class="visually-hidden">Loading workspace…</span>
@@ -320,7 +346,37 @@
               </article>
             </div>
           </div>
-          <div class="composer-dock">
+          <div id="chat-dock" class="composer-dock chat-dock" hidden>
+            <form id="chat-form" class="composer" aria-label="Chat composer">
+              <label class="visually-hidden" for="chat-input">Message DAX</label>
+              <textarea
+                id="chat-input"
+                rows="1"
+                maxlength="20000"
+                required
+                placeholder="Message DAX"
+                aria-describedby="chat-access"
+              ></textarea>
+              <div class="composer-bar">
+                <span id="chat-model" class="chat-model"></span>
+                <span class="tray-spacer"></span>
+                <span class="chat-keys" aria-hidden="true">Enter to send</span>
+                <button
+                  id="chat-send"
+                  class="send"
+                  type="submit"
+                  aria-label="Send message"
+                  title="Send message (Enter)"
+                  disabled
+                >
+                  <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
+                </button>
+              </div>
+            </form>
+            <p id="chat-access" class="composer-access" role="status" hidden></p>
+            <p id="chat-failure" class="launch-error" role="alert" hidden></p>
+          </div>
+          <div id="task-dock" class="composer-dock">
             <div class="composer-context" role="group" aria-label="Task context">
               <span class="context-tab" title="Each task runs in a separate copy of the repository"
                 ><svg class="icon" aria-hidden="true"><use href="#i-laptop" /></svg><span>Safe copy</span></span
@@ -339,7 +395,7 @@
                 rows="1"
                 maxlength="20000"
                 required
-                placeholder="Ask DAX to do anything"
+                placeholder="Describe the governed task"
                 aria-describedby="composer-access"
               ></textarea>
               <div class="composer-bar">
@@ -399,7 +455,7 @@
                   id="quick-submit"
                   type="submit"
                   class="send"
-                  aria-label="Start task"
+                  aria-label="Start governed task"
                   title="Start task (Enter)"
                   disabled
                 >
@@ -522,8 +578,8 @@
           aria-expanded="true"
           aria-controls="palette-list"
           aria-autocomplete="list"
-          aria-label="Search runs and actions"
-          placeholder="Search runs and actions"
+          aria-label="Search conversations, runs and actions"
+          placeholder="Search conversations, runs and actions"
           autocomplete="off"
         />
         <kbd>Esc</kbd>
