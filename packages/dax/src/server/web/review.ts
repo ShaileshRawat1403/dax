@@ -168,7 +168,7 @@ export function WebReviewRoutes() {
       // extension inventory they are shown only to an authenticated operator.
       if (!(await getSecrets()).serverPassword)
         return c.json({ error: "Runtime approvals are shown when the local server is authenticated." }, 403)
-      return c.json(await runtimeApprovals(await browserSafe()))
+      return c.json(await runtimeApprovals(await browserSafe(), new URL(c.req.url).origin))
     })
     .get("/account", async (c) => {
       const { serverPassword, serverUsername } = await getSecrets()

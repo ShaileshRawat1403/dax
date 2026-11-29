@@ -2139,7 +2139,11 @@ function renderRuntimeApprovals(card, data, reason) {
     return
   }
   card.append(
-    node("p", "Tool calls waiting for an operator. The browser shows them; decide in the TUI or the CLI.", "hint"),
+    node(
+      "p",
+      "Tool calls waiting for an operator. The browser shows them; answer them in a TUI attached to this server.",
+      "hint",
+    ),
   )
   if (!data.items.length) {
     card.append(node("p", "No tool calls are waiting for approval.", "empty-state"))
@@ -2161,12 +2165,7 @@ function renderRuntimeApprovals(card, data, reason) {
     if (item.risk.reason) entry.append(node("p", item.risk.reason))
     if (item.risk.suggestion) entry.append(node("p", item.risk.suggestion, "hint"))
     entry.append(node("p", item.decide.tui, "gov-command-label"))
-    if (item.decide.approve) {
-      const group = node("div", undefined, "gov-command")
-      group.append(node("p", "Or decide in the CLI", "gov-command-label"), commandBlock(item.decide.approve, "runtime"))
-      group.append(commandBlock(item.decide.deny, "runtime"))
-      entry.append(group)
-    }
+    if (item.decide.attach) entry.append(commandBlock(item.decide.attach, `runtime:${item.id}`))
     list.append(entry)
   }
   card.append(list)

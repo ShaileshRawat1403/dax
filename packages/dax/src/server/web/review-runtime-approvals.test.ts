@@ -87,7 +87,10 @@ test("runtime tool approvals are listed read-only with shared risk, redacted, fo
     expect(data.items.find((item: { runId: string }) => item.runId === gate)).toMatchObject({
       action: "Override a runtime policy block",
       risk: { level: "critical", label: "Critical", reason: expect.stringContaining("[REDACTED]") },
-      decide: { tui: expect.stringContaining("TUI") },
+      decide: {
+        tui: expect.stringContaining("TUI attached to this server"),
+        attach: "dax attach http://localhost:4096",
+      },
     })
     expect(data.items.find((item: { runId: string }) => item.runId === outside)).toMatchObject({
       action: "Open a folder outside the project",
@@ -96,6 +99,8 @@ test("runtime tool approvals are listed read-only with shared risk, redacted, fo
       detail: "…/.aws/*",
     })
     expect(JSON.stringify(data)).not.toContain("very-private-token")
+    // A separate CLI process cannot release a request waiting in this server, so it is not offered.
+    expect(JSON.stringify(data)).not.toContain("dax approvals resolve")
 
     secret.mockResolvedValue({ serverPassword: undefined } as never)
     expect((await request(false)).status).toBe(403)

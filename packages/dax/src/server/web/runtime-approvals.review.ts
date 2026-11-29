@@ -4,7 +4,6 @@ import { Permission } from "@/governance/next"
 import { Instance } from "@/project/instance"
 import { Session } from "@/session"
 import { MessageV2 } from "@/session/message-v2"
-import { RunGateway } from "../run-gateway"
 import type { BrowserSafe } from "./browser-safe.review"
 import { tuiPolicyProfile } from "./preflight.review"
 
@@ -32,16 +31,6 @@ const actions: Record<string, string> = {
   workflow_gate: "Override a runtime policy block",
   policy_violation: "Override a runtime policy block",
   doom_loop: "Continue after repeated failures",
-}
-
-// Same rule as the decision brief: IDs that are not plain DAX identifiers are
-// refused rather than quoted, so a copied command cannot carry shell syntax.
-const safeId = /^[A-Za-z0-9_-]{1,128}$/
-
-function decisionCommandsFor(runId: string, approvalId: string) {
-  if (!safeId.test(runId) || !safeId.test(approvalId)) return {}
-  const resolve = (decision: string) => `dax approvals resolve ${approvalId} --run ${runId} --decision ${decision}`
-  return { approve: resolve("approve"), deny: resolve("deny") }
 }
 
 const levels = { normal: "Normal", privacy: "Privacy-sensitive", critical: "Critical" } as const
@@ -73,7 +62,15 @@ function detail(request: PermissionRequest, input: Record<string, unknown>) {
   return text.length > 300 ? `${text.slice(0, 299)}…` : text
 }
 
-export async function runtimeApprovals(safe: BrowserSafe) {
+/**
+ * A pending tool call waits in memory in the DAX server process that asked for
+ * it. Only a client of that same process can release it: a TUI attached to this
+ * server. A `dax approvals resolve` run in a terminal is a separate process; it
+ * records the canonical decision but does not release the waiting call (see the
+ * revalidation handoff), so the browser does not offer that command here.
+ */
+export async function runtimeApprovals(safe: BrowserSafe, serverOrigin: string) {
+  const attach = /^https?:\/\/[A-Za-z0-9.:[\]-]+$/.test(serverOrigin) ? `dax attach ${serverOrigin}` : undefined
   const profile = (await tuiPolicyProfile()) ?? "balanced"
   const pending = (await Permission.list()) as PermissionRequest[]
   const items = []
@@ -82,9 +79,6 @@ export async function runtimeApprovals(safe: BrowserSafe) {
     if (!session || !Instance.containsPath(session.directory)) continue
     const input = await toolInput(request)
     const risk = classifyPermissionRisk(request, input, profile)
-    const canonical = await RunGateway.getApprovals(request.sessionID)
-      .then((approvals) => approvals.find((approval) => approval.context?.originalPermissionId === request.id))
-      .catch(() => undefined)
     const shown = safe.text(detail(request, input))
     const why = safe.text(risk.reason)
     items.push({
@@ -102,8 +96,8 @@ export async function runtimeApprovals(safe: BrowserSafe) {
         suggestion: risk.suggestion ? safe.text(risk.suggestion) : undefined,
       },
       decide: {
-        tui: "Open this session in the DAX TUI and answer in its approvals pane.",
-        ...(canonical ? decisionCommandsFor(request.sessionID, canonical.approvalId) : {}),
+        tui: "Answer it in a DAX TUI attached to this server. A TUI or CLI started on its own cannot release this request.",
+        ...(attach ? { attach } : {}),
       },
     })
   }
