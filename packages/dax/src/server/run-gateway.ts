@@ -1416,8 +1416,8 @@ export namespace RunGateway {
         },
         approvals: projection.approvals
           .filter((approval) => approval.type === "patch_apply")
-          .map(({ status, title, reason, expectedConsequence, risk, decidedAt, decidedBy }) => ({
-            status, title, reason, expectedConsequence, risk, decidedAt, decidedBy,
+          .map(({ approvalId, status, title, reason, expectedConsequence, risk, decidedAt, decidedBy }) => ({
+            approvalId, status, title, reason, expectedConsequence, risk, decidedAt, decidedBy,
           })),
         error: state.error ? { code: state.error.code, message: state.error.message } : null,
       }

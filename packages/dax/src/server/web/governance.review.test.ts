@@ -1,0 +1,120 @@
+import { expect, test } from "bun:test"
+import * as governance from "./governance.review.js"
+
+const runId = "ses_review123"
+const approvalId = "apr_review"
+const passed = { status: "passed", label: "Unit tests", command: "bun test" }
+const failed = { status: "failed", label: "Typecheck", command: "bun run typecheck" }
+
+function run(overrides: Record<string, unknown> = {}, approval: Record<string, unknown> = {}) {
+  return {
+    runId,
+    status: "waiting_approval",
+    changeCount: 2,
+    safeguards: { risk: "low", network: { mode: "none", enforcement: null, hosts: { values: [], omittedCount: 0 } } },
+    verification: { checks: [passed], checksOmittedCount: 0 },
+    approvals: [
+      {
+        approvalId,
+        status: "pending",
+        risk: "low",
+        expectedConsequence: "The reviewed patch becomes an approved artifact.",
+        ...approval,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+const approve = `dax approvals resolve ${approvalId} --run ${runId} --decision approve`
+const deny = `dax approvals resolve ${approvalId} --run ${runId} --decision deny`
+const review = `dax approvals --session ${runId}`
+
+test("risk is normalized and the highest value wins", () => {
+  expect(governance.riskLevel("unknown")).toBe("medium")
+  expect(governance.riskLevel(undefined)).toBe("medium")
+  expect(governance.highestRisk("low", "high", "medium")).toBe("high")
+  expect(governance.highestRisk("critical", "low")).toBe("critical")
+  expect(governance.highestRisk("low", "low")).toBe("low")
+})
+
+test("decision commands use the resolve command and refuse IDs that could carry shell syntax", () => {
+  expect(governance.decisionCommands(runId, approvalId)).toEqual({ review, approve, deny })
+  expect(governance.decisionCommands(runId, "apr_x; rm -rf ~")).toEqual({ review })
+  expect(governance.decisionCommands("ses_$(whoami)", approvalId)).toBeUndefined()
+  expect(governance.decisionCommands(runId, undefined)).toEqual({ review })
+})
+
+test("no brief is shown when nothing waits for a decision", () => {
+  expect(governance.decisionBrief(run({ approvals: [] }))).toBeUndefined()
+  expect(governance.decisionBrief(run({}, { status: "approved" }))).toBeUndefined()
+  expect(governance.decisionBrief(undefined)).toBeUndefined()
+})
+
+test("a clean low-risk run gets one line and the approve command", () => {
+  const brief = governance.decisionBrief(run())!
+  expect(brief).toMatchObject({ level: "low", risk: "low", warnings: [], nudge: false, approve })
+  expect(brief.headline).toBe("Low risk, checks passed, sandbox confirmed.")
+  expect(brief.deny).toBeUndefined()
+  expect(brief.review).toBeUndefined()
+})
+
+test("medium risk gets a short brief with what changed, the checks, and what approval does", () => {
+  const brief = governance.decisionBrief(
+    run({ verification: { checks: [passed, passed], checksOmittedCount: 0 } }, { risk: "medium" }),
+  )!
+  expect(brief).toMatchObject({
+    level: "medium",
+    risk: "medium",
+    warnings: [],
+    changes: 2,
+    checks: "All 2 checks passed",
+    consequence: "The reviewed patch becomes an approved artifact.",
+    nudge: false,
+    approve,
+    deny,
+  })
+})
+
+test("contract risk raises a lower approval risk", () => {
+  const brief = governance.decisionBrief(run({ safeguards: { ...run().safeguards, risk: "high" } }))!
+  expect(brief.risk).toBe("high")
+  expect(brief.level).toBe("warn")
+})
+
+test("high risk, a failed check, missing checks, or missing sandbox evidence puts warnings first", () => {
+  const high = governance.decisionBrief(run({}, { risk: "high" }))!
+  expect(high).toMatchObject({ level: "warn", nudge: true, approve, deny })
+  expect(high.warnings).toEqual(["High risk. Read the changes before you decide."])
+
+  const failing = governance.decisionBrief(run({ verification: { checks: [passed, failed], checksOmittedCount: 0 } }))!
+  expect(failing.level).toBe("warn")
+  expect(failing.checks).toBe("1 of 2 checks failed")
+  expect(failing.warnings).toEqual(["1 of 2 checks failed: Typecheck."])
+
+  const unchecked = governance.decisionBrief(run({ verification: { checks: [], checksOmittedCount: 0 } }))!
+  expect(unchecked.level).toBe("warn")
+  expect(unchecked.warnings).toEqual(["No check results were recorded for this run."])
+
+  const unsandboxed = governance.decisionBrief(run({ safeguards: { risk: "low", network: null } }))!
+  expect(unsandboxed.level).toBe("warn")
+  expect(unsandboxed.warnings).toEqual(["No sandbox evidence. DAX has no record that the worker ran in a sandbox."])
+  expect(unsandboxed.approve).toBe(approve)
+})
+
+test("critical risk withholds the approve command and points to where to review and decide", () => {
+  const brief = governance.decisionBrief(run({ safeguards: { risk: "critical", network: null } }))!
+  expect(brief.level).toBe("blocked")
+  expect(brief.approve).toBeUndefined()
+  expect(brief.deny).toBe(deny)
+  expect(brief.review).toBe(review)
+  expect(brief.nudge).toBe(true)
+  expect(brief.warnings[0]).toStartWith("Critical risk.")
+  expect(brief.warnings).toContain("No sandbox evidence. DAX has no record that the worker ran in a sandbox.")
+})
+
+test("an approval without a safe ID falls back to the review command", () => {
+  const brief = governance.decisionBrief(run({}, { approvalId: undefined }))!
+  expect(brief.approve).toBeUndefined()
+  expect(brief.review).toBe(review)
+})

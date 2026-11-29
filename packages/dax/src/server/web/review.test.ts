@@ -178,6 +178,10 @@ test("web review reads a project's durable worker review and serves the browser 
     expect(model.headers.get("content-type")).toContain("text/javascript")
     expect(await model.text()).toContain("export function milestones")
     expect((await read("/review/review.css")).headers.get("content-type")).toContain("text/css")
+    const governance = await read("/review/governance.js")
+    expect(governance.headers.get("content-type")).toContain("text/javascript")
+    expect(governance.headers.get("content-security-policy")).toContain("script-src 'self'")
+    expect(await governance.text()).toContain("export function decisionBrief")
 
     const list = await (await read("/review/runs")).json()
     expect(list.activeRuns).toContainEqual(expect.objectContaining({ runId, status: "waiting_approval" }))
@@ -205,6 +209,7 @@ test("web review reads a project's durable worker review and serves the browser 
       },
       approvals: [
         {
+          approvalId: "apr_review",
           status: "pending",
           risk: expect.any(String),
           expectedConsequence: "The reviewed patch becomes an approved artifact.",

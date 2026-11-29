@@ -24,6 +24,8 @@ import client from "./client.review.js" with { type: "text" }
 import model from "./model.review.js" with { type: "text" }
 // @ts-expect-error See above.
 import chat from "./client.chat.js" with { type: "text" }
+// @ts-expect-error See above.
+import governance from "./governance.review.js" with { type: "text" }
 
 // Bun honors the text import attribute at runtime. TypeScript resolves the
 // file extensions as HTML or JavaScript modules regardless of that attribute.
@@ -60,6 +62,9 @@ export function WebReviewRoutes() {
     .get("/review.js", (c) => c.body(embeddedText(client), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/model.js", (c) => c.body(embeddedText(model), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/chat.js", (c) => c.body(embeddedText(chat), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
+    .get("/governance.js", (c) =>
+      c.body(embeddedText(governance), 200, { "Content-Type": "text/javascript; charset=utf-8" }),
+    )
     .use(async (c, next) => {
       const selected = c.req.query("project")
       if (selected === undefined) return next()

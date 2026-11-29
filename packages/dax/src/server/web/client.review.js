@@ -26,6 +26,7 @@ import {
 } from "/review/model.js"
 
 import { createChat } from "/review/chat.js"
+import { decisionBrief } from "/review/governance.js"
 
 const byId = (id) => document.getElementById(id)
 const tabs = [...document.querySelectorAll("[data-view]")]
@@ -535,13 +536,13 @@ function renderChecks(verification) {
   }
 }
 
-function commandBlock(command) {
+function commandBlock(command, key = "command") {
   const wrap = node("div", undefined, "command")
   const code = node("code", command)
   const copy = node("button", undefined, "meta-button")
   copy.type = "button"
   copy.setAttribute("aria-label", `Copy command: ${command}`)
-  copy.dataset.focusKey = `command:${command}`
+  copy.dataset.focusKey = `${key}:${command}`
   copy.append(icon("copy"), node("span", "Copy"))
   copy.addEventListener("click", () => copyText(command, copy))
   wrap.append(icon("terminal", "icon command-icon"), code, copy)
@@ -587,11 +588,12 @@ function renderApprovals(run) {
       card.append(
         node(
           "p",
-          "Approvals are decided in the DAX CLI. This browser workspace can show the review but cannot approve it.",
+          "Approvals are decided in the DAX CLI or TUI. This browser workspace can show the review but cannot approve it.",
           "hint",
         ),
-        commandBlock(`dax approvals --session ${run.runId}`),
       )
+      const brief = decisionBrief(run)
+      if (brief) card.append(...briefCommands(brief, "approval"))
     }
     section.append(card)
   }
@@ -607,6 +609,101 @@ function showView(view) {
 
 /* ---------- Task pane ---------- */
 
+/** Labelled CLI commands for a decision. The browser only copies them. */
+function briefCommands(brief, key) {
+  const blocks = []
+  const add = (label, command) => {
+    if (!command) return
+    const group = node("div", undefined, "gov-command")
+    group.append(node("p", label, "gov-command-label"), commandBlock(command, `${key}:${label}`))
+    blocks.push(group)
+  }
+  add("Approve in the CLI", brief.approve)
+  add("Deny in the CLI", brief.deny)
+  add(brief.approve ? "Review in the CLI" : "Review and decide in the CLI or TUI", brief.review)
+  return blocks
+}
+
+/** A link-styled button that opens one of the review tabs already on the page. */
+function reviewLink(text, view, label) {
+  const link = node("button", text, "gov-link")
+  link.type = "button"
+  link.dataset.focusKey = `brief:${view}`
+  if (label) link.setAttribute("aria-label", label)
+  link.addEventListener("click", () => openReview(view))
+  return link
+}
+
+/**
+ * The decision brief, scaled to risk. Warnings come first and cannot be
+ * dismissed; there is no pop-up. The browser never approves or denies.
+ */
+function renderDecisionBrief(run) {
+  let section = byId("gov-brief")
+  if (!section) {
+    section = node("section", undefined, "gov-brief")
+    section.id = "gov-brief"
+    section.setAttribute("aria-labelledby", "gov-brief-title")
+    byId("run-state").after(section)
+  }
+  const brief = decisionBrief(run)
+  section.hidden = !brief
+  section.replaceChildren()
+  if (!brief) return
+  section.dataset.level = brief.level
+  const head = node("div", undefined, "gov-brief-head")
+  const title = node("h3", "Your decision", "gov-brief-title")
+  title.id = "gov-brief-title"
+  const risk = node("span", `${brief.risk[0].toUpperCase()}${brief.risk.slice(1)} risk`, "gov-risk")
+  risk.dataset.risk = brief.risk
+  head.append(title, risk)
+  section.append(head)
+  if (brief.warnings.length) {
+    const list = node("ul", undefined, "gov-warnings")
+    list.setAttribute("aria-label", "Warnings")
+    for (const warning of brief.warnings) {
+      const item = node("li")
+      item.append(icon("info"), node("span", warning))
+      list.append(item)
+    }
+    section.append(list)
+  }
+  section.append(node("p", brief.headline, "gov-headline"))
+  if (brief.level !== "low") {
+    const facts = node("dl", undefined, "gov-facts")
+    const fact = (label, value) => {
+      const wrap = node("div")
+      const dd = node("dd")
+      dd.append(value)
+      wrap.append(node("dt", label), dd)
+      facts.append(wrap)
+    }
+    fact(
+      "What changed",
+      reviewLink(
+        plural(brief.changes, "file"),
+        "changes",
+        `${plural(brief.changes, "file")} changed. Open the changes`,
+      ),
+    )
+    fact("Checks", reviewLink(brief.checks, "checks", `${brief.checks}. Open the checks`))
+    if (brief.consequence) fact("If approved", brief.consequence)
+    section.append(facts)
+  }
+  if (brief.nudge) {
+    const open = node("button", undefined, "button primary")
+    open.type = "button"
+    open.dataset.focusKey = "brief:open-changes"
+    open.append(node("span", "Open the changes"))
+    open.addEventListener("click", () => openReview("changes"))
+    const actions = node("div", undefined, "gov-actions")
+    actions.append(open)
+    section.append(actions)
+  }
+  section.append(...briefCommands(brief, "brief"))
+  section.append(node("p", "The browser cannot approve or deny. Run the command in your terminal.", "gov-note"))
+}
+
 function renderRunState(run) {
   const card = byId("run-state")
   const summary = runSummary(run)
@@ -621,7 +718,8 @@ function renderRunState(run) {
   if (summary.code) text.append(node("p", summary.code, "state-code"))
   card.append(mark, text)
   const actions = node("div", undefined, "state-actions")
-  if (summary.review) {
+  const brief = decisionBrief(run)
+  if (summary.review && !brief) {
     const open = node("button", undefined, "button" + (summary.tone === "attention" ? " primary" : ""))
     open.type = "button"
     open.dataset.focusKey = "state:open"
@@ -635,7 +733,7 @@ function renderRunState(run) {
     open.addEventListener("click", () => openReview(view))
     actions.append(open)
   }
-  if (summary.approvalCommand) {
+  if (summary.approvalCommand && !brief) {
     const copy = node("button", undefined, "button")
     copy.type = "button"
     copy.dataset.focusKey = "state:copy"
@@ -861,6 +959,7 @@ function renderRun(run) {
   created.title = createdAt.title
   created.dateTime = run.createdAt
   renderRunState(run)
+  renderDecisionBrief(run)
   renderSafeguards(run.safeguards)
   renderActivity(run)
 
