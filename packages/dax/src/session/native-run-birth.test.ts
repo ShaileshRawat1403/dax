@@ -55,6 +55,8 @@ beforeEach(async () => {
   process.env.DAX_TEST_HOME = testHome
   await fs.mkdir(testProject, { recursive: true })
   await fs.mkdir(path.join(testHome, ".config", "dax"), { recursive: true })
+  // Let intent refinement use its offline fallback before the mocked model turn.
+  await fs.writeFile(path.join(testProject, "dax.json"), JSON.stringify({ enabled_providers: [] }))
   await Instance.disposeAll()
 })
 
