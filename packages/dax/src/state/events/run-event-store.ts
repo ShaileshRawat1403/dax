@@ -110,6 +110,12 @@ async function runJournal(
       if (
         candidate.type === "execution_started" ||
         candidate.type === "workflow_started" ||
+        // Step events from a process that kept going after its run was closed
+        // (by recovery, say) are refused here instead of breaking replay.
+        candidate.type === "step_added" ||
+        candidate.type === "step_started" ||
+        candidate.type === "step_completed" ||
+        candidate.type === "step_failed" ||
         candidate.type === "approval_requested" ||
         candidate.type === "approval_resolved" ||
         candidate.type === "tool_invocation_recorded" ||

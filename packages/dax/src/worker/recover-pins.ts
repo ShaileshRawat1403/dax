@@ -12,7 +12,10 @@
  * - the run's event log is readable and holds exactly one capture;
  * - no approval request was recorded;
  * - the run has recorded nothing for longer than the stranded-run threshold,
- *   and recovery closes it out with a compare-and-swap append, so the closing
+ *   which only starts the check: the process recorded as the run's owner must
+ *   be positively gone (machine restarted, pid gone or exited, or pid reused).
+ *   A live owner, or one DAX cannot check, leaves the run and its pins alone;
+ * - recovery closes the run out with a compare-and-swap append, so the closing
  *   event lands only on the history it checked. A closed run cannot record an
  *   approval request afterwards: the run log refuses one for a terminal run,
  *   under the same lock every append takes;
@@ -40,6 +43,7 @@ import {
   type ApprovalSnapshot,
 } from "./approval-snapshot"
 import type { RefState } from "./literal-ref"
+import { ownerLiveness, readRunOwner } from "./run-owner"
 
 export type SnapshotPinOutcome =
   /** Listing only: --apply would close the run out and release its pins. */
@@ -55,6 +59,8 @@ export type SnapshotPinReport = {
   lastActivityAt: number | null
   /** True when this pass closed the run out as interrupted. */
   closedOut: boolean
+  /** Why the run's process was judged gone, when this pass closed it out. */
+  ownerGone?: string
   snapshotPins: SnapshotPinOutcome
 }
 
@@ -175,7 +181,15 @@ async function recoverRunPins(runId: string, apply: boolean, now: number): Promi
     status: string | null = null,
     lastActivityAt: number | null = null,
     closedOut = false,
-  ): SnapshotPinReport => ({ runId, status, lastActivityAt, closedOut, snapshotPins: { action: "kept", reason } })
+    ownerGone?: string,
+  ): SnapshotPinReport => ({
+    runId,
+    status,
+    lastActivityAt,
+    closedOut,
+    ...(ownerGone ? { ownerGone } : {}),
+    snapshotPins: { action: "kept", reason },
+  })
 
   const events = await readEvents(runId)
   if (events instanceof Error || events.length === 0) {
@@ -212,15 +226,44 @@ async function recoverRunPins(runId: string, apply: boolean, now: number): Promi
       lastActivityAt,
     )
   }
+  let ownerGone: string | undefined
   if (!closedByRecovery) {
+    // Silence only starts the check. The run is closed out only when its
+    // recorded owner process is positively gone.
     const quietMs = now - lastActivityAt
     if (!(quietMs > INTERRUPTED_RUN_THRESHOLD_MS)) {
       return kept(
-        `The run recorded activity ${Math.max(0, Math.round(quietMs / 1000))}s ago and may still be running, so it can still ask for approval. Recovery treats a run as stranded after ${INTERRUPTED_RUN_THRESHOLD_MS / 60_000} quiet minutes.`,
+        `The run recorded activity ${Math.max(0, Math.round(quietMs / 1000))}s ago and may still be running, so it can still ask for approval. Recovery looks into a run after ${INTERRUPTED_RUN_THRESHOLD_MS / 60_000} quiet minutes.`,
         state.status,
         lastActivityAt,
       )
     }
+    const quiet = `The run has recorded nothing for ${Math.round(quietMs / 60_000)} minutes`
+    const owner = await readRunOwner(runId)
+    if (owner === null || owner instanceof Error) {
+      const why = owner === null ? "it has no owner record" : `its owner record could not be read (${owner.message})`
+      return kept(
+        `${quiet}, and DAX cannot tell whether its process is still running: ${why}. DAX left the run and its pins alone.`,
+        state.status,
+        lastActivityAt,
+      )
+    }
+    const liveness = ownerLiveness(owner)
+    if (liveness.state === "live") {
+      return kept(
+        `${quiet}, but ${liveness.detail}, so it can still ask for approval. DAX left the run and its pins alone.`,
+        state.status,
+        lastActivityAt,
+      )
+    }
+    if (liveness.state === "unknown") {
+      return kept(
+        `${quiet}, and DAX cannot tell whether its process is still running: ${liveness.detail}. DAX left the run and its pins alone.`,
+        state.status,
+        lastActivityAt,
+      )
+    }
+    ownerGone = liveness.detail
   }
 
   const capture = recordedCapture(events)
@@ -278,19 +321,21 @@ async function recoverRunPins(runId: string, apply: boolean, now: number): Promi
       afterState?.status ?? state.status,
       lastActivityAt,
       closedOut,
+      closedOut ? ownerGone : undefined,
     )
   }
 
   try {
     await releaseSnapshotPins(repoPath, runId, capture)
   } catch (error) {
-    return kept(describe(error), afterState.status, lastActivityAt, closedOut)
+    return kept(describe(error), afterState.status, lastActivityAt, closedOut, closedOut ? ownerGone : undefined)
   }
   return {
     runId,
     status: afterState.status,
     lastActivityAt,
     closedOut,
+    ...(closedOut && ownerGone ? { ownerGone } : {}),
     snapshotPins: { action: "released", ...pinned },
   }
 }

@@ -7,6 +7,10 @@ import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { WorkerRunEffects } from "@/workflows/worker-run"
 import { cleanupHarnessRuns } from "@/workflows/workflow-event-harness"
 import { PINNED_MARK, fixtureHome, git, sessionWorkerRun } from "@/workflows/worker-run.test-fixtures"
+import { Instance } from "@/project/instance"
+import { markRunInterrupted } from "@/state/recovery"
+import { appendRunEvent, readRunEvents } from "@/state/events/run-event-store"
+import { reduceRunState } from "@/state/events/run-reducer"
 
 /**
  * `dax recover` and the snapshot pins of a worker run that stopped between
@@ -88,6 +92,7 @@ type RecoverRow = {
   runId: string
   status: string | null
   closedOut?: boolean
+  ownerGone?: string
   snapshotPins?: { action: string; reason?: string; base?: string; reviewed?: string }
 }
 
@@ -105,6 +110,27 @@ function recover(...args: string[]) {
 
 function recoverJson(...args: string[]): RecoverRow[] {
   return JSON.parse(recover(...args, "--format", "json"))
+}
+
+/** `dax session show <runId>` in its own process; it fails unless the run's log replays. */
+function sessionShow(runId: string) {
+  const result = Bun.spawnSync(["bun", "run", "--conditions=browser", ENTRY, "session", "show", runId], {
+    cwd: workspace,
+    env: env(),
+  })
+  const stdout = result.stdout.toString()
+  if (result.exitCode !== 0) throw new Error(`dax session show exited ${result.exitCode}:\n${stdout}\n${result.stderr}`)
+  return stdout
+}
+
+const inProject = <T>(fn: () => Promise<T>) => Instance.provide({ directory: workspace, fn })
+
+function ownerFile(runId: string): string {
+  const [match] = Array.from(
+    new Bun.Glob(`.local/share/dax/storage/worker_run_owner/*/${runId}.json`).scanSync({ cwd: home, dot: true }),
+  )
+  if (!match) throw new Error(`no owner record for ${runId}`)
+  return path.join(home, match)
 }
 
 const rowFor = (rows: RecoverRow[], runId: string) => rows.find((row) => row.runId === runId)
@@ -177,6 +203,9 @@ describe("dax recover releases the pins of a worker run interrupted before it as
     expect(lastEvent(runId).type).toBe("run_failed")
     expect((lastEvent(runId).payload.error as { code: string }).code).toBe("run_interrupted")
     expect(events(runId).length).toBe(logLength + 1)
+    expect(applied?.ownerGone).toMatch(/^process \d+ no longer exists$/)
+    // The closed run's log replays: session show reads it.
+    expect(sessionShow(runId)).toContain("run_interrupted")
     // Only the pins went: the branch and the objects are untouched.
     expect(git(repo, "rev-parse", "refs/heads/main")).toBe(mainBefore)
     expect(git(repo, "cat-file", "-t", snapshot.tree)).toBe("tree")
@@ -188,35 +217,92 @@ describe("dax recover releases the pins of a worker run interrupted before it as
     expect(pins(repo, runId)).toEqual({ base: null, reviewed: null })
   }, 120_000)
 
-  test("a live run keeps its pins; once recovery closes it out, it can no longer ask for approval", async () => {
+  test("an aged but live worker keeps its run and pins, and still reaches approval", async () => {
     const run = await pauseAfterPin()
     const { runId, repo, snapshot } = run.pinned
     let after: string | undefined
     try {
-      // Still within the quiet threshold: left alone, with the reason.
-      const live = rowFor(recoverJson("--apply"), runId)
-      expect(live?.snapshotPins?.action).toBe("kept")
-      expect(live?.snapshotPins?.reason).toContain("may still be running")
-      expect(live?.closedOut).toBe(false)
-      expect(pins(repo, runId)).toEqual({ base: snapshot.baseCommit, reviewed: snapshot.tree })
-      expect(typesOf(runId)).not.toContain("run_failed")
+      // Recent activity: not looked into at all.
+      const recent = rowFor(recoverJson("--apply"), runId)
+      expect(recent).toMatchObject({ closedOut: false, snapshotPins: { action: "kept" } })
+      expect(recent?.snapshotPins?.reason).toContain("may still be running")
 
-      // The process hangs past the threshold; recovery treats it as stranded.
+      // Quiet for 30 minutes, but its process is alive: investigated, then left alone.
       age(runId)
-      const closed = rowFor(recoverJson("--apply"), runId)
-      expect(closed).toMatchObject({ closedOut: true, snapshotPins: { action: "released" } })
-      expect(pins(repo, runId)).toEqual({ base: null, reviewed: null })
+      const logLength = events(runId).length
+      const quiet = rowFor(recoverJson("--apply"), runId)
+      expect(quiet).toMatchObject({ status: "running", closedOut: false, snapshotPins: { action: "kept" } })
+      expect(quiet?.snapshotPins?.reason).toContain("has recorded nothing for 30 minutes, but process")
+      expect(quiet?.snapshotPins?.reason).toContain("is still running")
+      expect(recover()).toContain(`${runId} (running): Pins kept. The run has recorded nothing for 30 minutes`)
+      expect(pins(repo, runId)).toEqual({ base: snapshot.baseCommit, reviewed: snapshot.tree })
+      expect(events(runId).length).toBe(logLength)
     } finally {
       after = await run.resume()
     }
-    // The process carried on to its approval request, which the closed run refused.
-    // It finished without hanging, and nothing it did after the close-out recorded an approval request.
-    expect(after ?? "").toMatch(/DAX_FIXTURE_(DONE|ERROR)/)
-    expect(typesOf(runId)).not.toContain("approval_requested")
-    const failed = events(runId).filter((event) => event.type === "run_failed")
-    expect((failed[0]!.payload.error as { code: string }).code).toBe("run_interrupted")
-    expect(pins(repo, runId)).toEqual({ base: null, reviewed: null })
+    expect(after ?? "").toContain("DAX_FIXTURE_DONE")
+    // The worker went on to ask for approval, exactly as if recovery had never looked.
+    expect(typesOf(runId)).toContain("approval_requested")
+    expect(typesOf(runId)).not.toContain("run_failed")
+    expect(pins(repo, runId)).toEqual({ base: snapshot.baseCommit, reviewed: snapshot.tree })
+    const shown = sessionShow(runId)
+    expect(shown).toContain("waiting approval")
+    expect(shown).toContain("Pending approvals")
     expect(rowFor(recoverJson("--apply"), runId)).toBeUndefined()
+  }, 120_000)
+
+  test("a step a closed run's process appends late is refused, and the log still replays", async () => {
+    const run = await pauseAfterPin()
+    const { runId } = run.pinned
+    let after: string | undefined
+    try {
+      // Another actor closes the run while its process is still in the window.
+      const closed = await inProject(() => markRunInterrupted(runId))
+      expect(closed?.status).toBe("failed")
+    } finally {
+      after = await run.resume()
+    }
+    expect(after ?? "").toContain("DAX_FIXTURE_DONE")
+    const types = typesOf(runId)
+    const closedAt = types.indexOf("run_failed")
+    // The late process could not start a step or ask for approval on the closed run.
+    expect(types.slice(closedAt)).not.toContain("step_started")
+    expect(types).not.toContain("approval_requested")
+    const state = await inProject(async () => reduceRunState(await readRunEvents(runId)))
+    expect(state?.status).toBe("failed")
+    expect(state?.error?.code).toBe("run_interrupted")
+    expect(sessionShow(runId)).toContain("run_interrupted")
+  }, 120_000)
+
+  test("when DAX cannot tell whether the worker is alive, the run and its pins stay; a reused pid is not mistaken for it", async () => {
+    const noRecord = crashAfterPin()
+    const elsewhere = crashAfterPin()
+    const reused = crashAfterPin()
+    rmSync(ownerFile(noRecord.runId))
+    const owner = JSON.parse(readFileSync(ownerFile(elsewhere.runId), "utf8"))
+    writeFileSync(ownerFile(elsewhere.runId), JSON.stringify({ ...owner, host: `${owner.host}-other` }))
+    // The pid of a live process (this test) with another start time: the run's own process is gone.
+    const mine = JSON.parse(readFileSync(ownerFile(reused.runId), "utf8"))
+    writeFileSync(ownerFile(reused.runId), JSON.stringify({ ...mine, pid: process.pid }))
+    for (const run of [noRecord, elsewhere, reused]) age(run.runId)
+    const logs = [noRecord, elsewhere].map((run) => events(run.runId).length)
+
+    const rows = recoverJson("--apply")
+    expect(rowFor(rows, noRecord.runId)?.snapshotPins?.reason).toContain(
+      "cannot tell whether its process is still running: it has no owner record",
+    )
+    expect(rowFor(rows, elsewhere.runId)?.snapshotPins?.reason).toContain("ran on another machine")
+    for (const [index, run] of [noRecord, elsewhere].entries()) {
+      expect(rowFor(rows, run.runId)).toMatchObject({ status: "running", closedOut: false })
+      expect(pins(run.repo, run.runId)).toEqual({ base: run.snapshot.baseCommit, reviewed: run.snapshot.tree })
+      expect(events(run.runId).length).toBe(logs[index]!)
+    }
+    expect(rowFor(rows, reused.runId)).toMatchObject({
+      closedOut: true,
+      ownerGone: `pid ${process.pid} now belongs to a different process`,
+      snapshotPins: { action: "released" },
+    })
+    expect(pins(reused.repo, reused.runId)).toEqual({ base: null, reviewed: null })
   }, 120_000)
 
   test("pending and approved runs keep their pins and are not reported", async () => {
@@ -317,4 +403,29 @@ describe("dax recover releases the pins of a worker run interrupted before it as
     expect(rowFor(recoverJson("--apply"), run.runId)).toBeUndefined()
     expect(existsSync(hook)).toBe(false)
   }, 120_000)
+})
+
+describe("step events are checked under the run's journal lock before they are written", () => {
+  test("a step event a closed run cannot replay is refused and the log is unchanged", async () => {
+    const { runId } = await sessionWorkerRun(workspace, home, "denied")
+    await inProject(async () => {
+      const before = await readRunEvents(runId)
+      expect(reduceRunState(before)?.status).toBe("failed")
+      const late = [
+        { type: "step_started", payload: { stepId: "step_late" } },
+        { type: "step_completed", payload: { stepId: "step_late", outputs: [] } },
+        { type: "step_failed", payload: { stepId: "step_late", error: { code: "late", message: "late" } } },
+      ] as const
+      for (const event of late) {
+        const refused = await appendRunEvent(runId, before.length, event).then(
+          () => null,
+          (error: unknown) => error,
+        )
+        expect(String(refused)).toContain("Step not found: step_late")
+      }
+      const after = await readRunEvents(runId)
+      expect(after.length).toBe(before.length)
+      expect(reduceRunState(after)?.status).toBe("failed")
+    })
+  }, 60_000)
 })

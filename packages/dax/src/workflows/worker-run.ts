@@ -39,6 +39,7 @@ import {
   SnapshotRefusal,
   type ApprovalSnapshot,
 } from "@/worker/approval-snapshot"
+import { recordRunOwner } from "@/worker/run-owner"
 import {
   forgetCheckoutGit,
   hostGitEnv,
@@ -490,6 +491,9 @@ export class WorkerRunWorkflow {
         },
       })
 
+      // Before any checkout or pin exists: recovery uses this to tell a quiet
+      // run from one whose process is gone.
+      await recordRunOwner(this.runId)
       checkout = await WorkerRunEffects.current.createCheckout(repoPath, this.runId)
 
       // Routed through the registry rather than the legacy external-CLI

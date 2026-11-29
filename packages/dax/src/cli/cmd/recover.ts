@@ -41,7 +41,9 @@ export function formatSnapshotPinLines(reports: SnapshotPinReport[]): string[] {
   for (const report of reports) {
     const pins = report.snapshotPins
     const status = report.status ?? "unknown"
-    const closed = report.closedOut ? " Closed out as interrupted." : ""
+    const closed = report.closedOut
+      ? ` Closed out as interrupted${report.ownerGone ? ` (${report.ownerGone})` : ""}.`
+      : ""
     if (pins.action === "would_release") {
       lines.push(`  ${report.runId} (${status}): --apply closes the run out and releases its pins.`)
     } else if (pins.action === "released") {
@@ -60,6 +62,7 @@ function snapshotPinRows(reports: SnapshotPinReport[]) {
     status: report.status,
     updatedAt: report.lastActivityAt,
     closedOut: report.closedOut,
+    ...(report.ownerGone ? { ownerGone: report.ownerGone } : {}),
     snapshotPins: report.snapshotPins,
   }))
 }
