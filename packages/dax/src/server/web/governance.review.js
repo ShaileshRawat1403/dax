@@ -31,64 +31,108 @@ function plural(count, one, many = `${one}s`) {
   return `${count} ${count === 1 ? one : many}`
 }
 
+/** How a non-passing check reads in a warning. Only "passed" ever counts as passed. */
+const notPassedWords = {
+  failed: "failed",
+  timed_out: "timed out",
+  error: "could not run",
+  skipped: "was skipped",
+}
+
 /**
- * The decision brief for a run waiting on an operator. Its weight follows the
- * risk: one line for a clean low-risk run, a short brief for medium risk, and
- * warnings first when risk is high, a check failed, or sandbox evidence is
- * missing. Critical risk withholds the approve command entirely.
- *
- * Returns undefined when nothing is waiting for a decision.
+ * Check results in plain words. A check passes only when its status is
+ * "passed"; a timed-out, errored, skipped or unrecognised check never does,
+ * and results outside the bounded view are unknown, not passed.
  */
-export function decisionBrief(run) {
-  const approval = run?.approvals?.find((item) => item.status === "pending")
-  if (!approval) return undefined
-  const risk = highestRisk(approval.risk, run.safeguards?.risk)
-  const checks = run.verification?.checks ?? []
-  const omitted = run.verification?.checksOmittedCount ?? 0
-  const failed = checks.filter((check) => check.status === "failed")
-  const passed = checks.filter((check) => check.status === "passed").length
+export function checkStanding(verification) {
+  const checks = verification?.checks ?? []
+  const omitted = verification?.checksOmittedCount ?? 0
   const total = checks.length + omitted
+  const passed = checks.filter((check) => check.status === "passed").length
+  const groups = new Map()
+  for (const check of checks) {
+    if (check.status === "passed") continue
+    const words = notPassedWords[check.status] ?? "has no result"
+    if (!groups.has(words)) groups.set(words, [])
+    groups.get(words).push(check.label || check.command || "Unnamed check")
+  }
+  const warnings = [...groups].map(([words, names]) => {
+    const shown = names.slice(0, 3).join(", ")
+    return `${plural(names.length, "check")} ${words}: ${shown}${names.length > 3 ? ", and more" : ""}.`
+  })
+  if (omitted) warnings.push(`${plural(omitted, "check result")} not shown here, so DAX cannot confirm they passed.`)
+  if (total === 0) warnings.push("No check results were recorded for this run.")
+  const allPassed = total > 0 && passed === total
+  return {
+    total,
+    passed,
+    allPassed,
+    warnings,
+    text: !total
+      ? "No checks recorded"
+      : allPassed
+        ? total === 1
+          ? "1 check passed"
+          : `All ${total} checks passed`
+        : `${passed} of ${plural(total, "check")} passed` +
+          (groups.size || omitted
+            ? `; ${[
+                ...[...groups].map(([words, names]) => `${names.length} ${shortWords[words] ?? words}`),
+                ...(omitted ? [`${omitted} not shown`] : []),
+              ].join(", ")}`
+            : ""),
+  }
+}
+
+const shortWords = { "could not run": "errored", "was skipped": "skipped", "has no result": "without a result" }
+
+/** The pending approvals of a run, oldest first as DAX recorded them. */
+export function pendingApprovals(run) {
+  return (run?.approvals ?? []).filter((item) => item.status === "pending")
+}
+
+/**
+ * The decision brief for one pending approval. Its weight follows the risk:
+ * one line for a clean low-risk run, a short brief for medium risk, and
+ * warnings first when risk is high, any check did not pass, or sandbox
+ * evidence is missing. Critical risk withholds the approve command entirely.
+ * Every command names this approval's own ID.
+ *
+ * Without an approval it describes the run's first pending one, and returns
+ * undefined when nothing is waiting for a decision.
+ */
+export function decisionBrief(run, approval = pendingApprovals(run)[0]) {
+  if (!approval || approval.status !== "pending") return undefined
+  const risk = highestRisk(approval.risk, run.safeguards?.risk)
+  const checks = checkStanding(run.verification)
   const sandbox = Boolean(run.safeguards?.network)
   const commands = decisionCommands(run.runId, approval.approvalId)
+  const others = pendingApprovals(run).filter((item) => item !== approval).length
 
   const warnings = []
   if (risk === "critical")
     warnings.push("Critical risk. The browser does not offer the approve command for critical runs.")
   if (risk === "high") warnings.push("High risk. Read the changes before you decide.")
-  if (failed.length) {
-    const names = failed
-      .slice(0, 3)
-      .map((check) => check.label || check.command)
-      .join(", ")
-    warnings.push(
-      `${failed.length} of ${plural(total, "check")} failed: ${names}${failed.length > 3 ? ", and more" : ""}.`,
-    )
-  } else if (total === 0) warnings.push("No check results were recorded for this run.")
+  warnings.push(...checks.warnings)
   if (!sandbox) warnings.push("No sandbox evidence. DAX has no record that the worker ran in a sandbox.")
+  if (others)
+    warnings.push(`${plural(others, "other approval")} also waiting on this run. Decide each one by its own ID.`)
 
   const level = risk === "critical" ? "blocked" : warnings.length ? "warn" : risk === "low" ? "low" : "medium"
-  const checkText = total
-    ? failed.length
-      ? `${failed.length} of ${plural(total, "check")} failed`
-      : passed === total
-        ? total === 1
-          ? "1 check passed"
-          : `All ${total} checks passed`
-        : `${passed} of ${plural(total, "check")} passed`
-    : "No checks recorded"
-
   return {
     level,
     risk,
+    approvalId: approval.approvalId,
+    title: approval.title,
     warnings,
     headline: {
-      low: "Low risk, checks passed, sandbox confirmed.",
+      low: `Low risk, ${checks.total === 1 ? "the check" : `all ${checks.total} checks`} passed, sandbox confirmed.`,
       medium: "Medium risk. Check the summary, then decide in the CLI.",
       warn: "Read the warnings and open the changes before you decide.",
       blocked: "Review this run in the CLI or TUI and decide there.",
     }[level],
     changes: run.changeCount ?? 0,
-    checks: checkText,
+    checks: checks.text,
     consequence: approval.expectedConsequence,
     nudge: level === "warn" || level === "blocked",
     approve: level === "blocked" ? undefined : commands?.approve,

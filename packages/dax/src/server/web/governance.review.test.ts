@@ -54,7 +54,7 @@ test("no brief is shown when nothing waits for a decision", () => {
 test("a clean low-risk run gets one line and the approve command", () => {
   const brief = governance.decisionBrief(run())!
   expect(brief).toMatchObject({ level: "low", risk: "low", warnings: [], nudge: false, approve })
-  expect(brief.headline).toBe("Low risk, checks passed, sandbox confirmed.")
+  expect(brief.headline).toBe("Low risk, the check passed, sandbox confirmed.")
   expect(brief.deny).toBeUndefined()
   expect(brief.review).toBeUndefined()
 })
@@ -89,8 +89,8 @@ test("high risk, a failed check, missing checks, or missing sandbox evidence put
 
   const failing = governance.decisionBrief(run({ verification: { checks: [passed, failed], checksOmittedCount: 0 } }))!
   expect(failing.level).toBe("warn")
-  expect(failing.checks).toBe("1 of 2 checks failed")
-  expect(failing.warnings).toEqual(["1 of 2 checks failed: Typecheck."])
+  expect(failing.checks).toBe("1 of 2 checks passed; 1 failed")
+  expect(failing.warnings).toEqual(["1 check failed: Typecheck."])
 
   const unchecked = governance.decisionBrief(run({ verification: { checks: [], checksOmittedCount: 0 } }))!
   expect(unchecked.level).toBe("warn")
@@ -331,4 +331,63 @@ test("a task draft from chat is read with the server's limits and malformed draf
     JSON.stringify({ task: 7 }),
   ])
     expect(governance.parseTaskDraft(raw as string)).toBeUndefined()
+})
+
+test("only a passed check counts as passed: timed out, errored, skipped and unknown checks are named plainly", () => {
+  const cases: Array<[string, string]> = [
+    ["timed_out", "1 check timed out: Unit tests."],
+    ["error", "1 check could not run: Unit tests."],
+    ["skipped", "1 check was skipped: Unit tests."],
+    ["running", "1 check has no result: Unit tests."],
+    ["", "1 check has no result: Unit tests."],
+  ]
+  for (const [status, warning] of cases) {
+    const brief = governance.decisionBrief(
+      run({ verification: { checks: [{ status, label: "Unit tests", command: "bun test" }], checksOmittedCount: 0 } }),
+    )!
+    expect(brief.level).toBe("warn")
+    expect(brief.headline).not.toContain("passed")
+    expect(brief.warnings).toEqual([warning])
+    expect(brief.checks).toStartWith("0 of 1 check passed;")
+  }
+  const hidden = governance.decisionBrief(run({ verification: { checks: [passed], checksOmittedCount: 2 } }))!
+  expect(hidden.level).toBe("warn")
+  expect(hidden.warnings).toEqual(["2 check results not shown here, so DAX cannot confirm they passed."])
+  expect(hidden.checks).toBe("1 of 3 checks passed; 2 not shown")
+  expect(governance.checkStanding({ checks: [passed, passed], checksOmittedCount: 0 })).toMatchObject({
+    allPassed: true,
+    text: "All 2 checks passed",
+  })
+})
+
+test("with two pending patches each brief names its own approval, and a critical one offers no approve command", () => {
+  const two = run(
+    { safeguards: { risk: "medium", network: { mode: "none" } } },
+    { approvalId: "apr_first", title: "First change", risk: "medium" },
+  )
+  ;(two.approvals as Array<Record<string, unknown>>).push({
+    approvalId: "apr_second",
+    title: "Second change",
+    status: "pending",
+    risk: "critical",
+    expectedConsequence: "The second patch becomes an approved artifact.",
+  })
+  const [first, second] = governance
+    .pendingApprovals(two)
+    .map((approval: Record<string, unknown>) => governance.decisionBrief(two, approval)!)
+  expect(first.approvalId).toBe("apr_first")
+  expect(first.approve).toBe(`dax approvals resolve apr_first --run ${runId} --decision approve`)
+  expect(first.deny).toBe(`dax approvals resolve apr_first --run ${runId} --decision deny`)
+  expect(first.warnings).toContain("1 other approval also waiting on this run. Decide each one by its own ID.")
+  expect(second.approvalId).toBe("apr_second")
+  expect(second.level).toBe("blocked")
+  expect(second.approve).toBeUndefined()
+  expect(second.deny).toBe(`dax approvals resolve apr_second --run ${runId} --decision deny`)
+  for (const brief of [first, second]) {
+    const other = brief.approvalId === "apr_first" ? "apr_second" : "apr_first"
+    expect(JSON.stringify([brief.approve, brief.deny, brief.review])).not.toContain(other)
+  }
+  // Without an approval the run-level call still describes the first pending one.
+  expect(governance.decisionBrief(two)?.approvalId).toBe("apr_first")
+  expect(governance.decisionBrief(two, { ...two.approvals[0], status: "approved" })).toBeUndefined()
 })

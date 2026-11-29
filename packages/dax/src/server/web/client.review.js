@@ -31,6 +31,7 @@ import {
   decisionNotice,
   isReviewEvent,
   parseTaskDraft,
+  pendingApprovals,
   runPhases,
   safeguardItems,
   taskDraftKey,
@@ -631,8 +632,9 @@ function renderApprovals(run) {
           "hint",
         ),
       )
-      const brief = decisionBrief(run)
-      if (brief) card.append(...briefCommands(brief, "approval"))
+      // This card's commands name this card's approval, never another pending one.
+      const brief = decisionBrief(run, approval)
+      if (brief) card.append(...briefCommands(brief, `approval:${brief.approvalId}`))
     }
     section.append(card)
   }
@@ -853,10 +855,10 @@ function briefCommands(brief, key) {
 }
 
 /** A link-styled button that opens one of the review tabs already on the page. */
-function reviewLink(text, view, label) {
+function reviewLink(text, view, label, focusKey = `brief:${view}`) {
   const link = node("button", text, "gov-link")
   link.type = "button"
-  link.dataset.focusKey = `brief:${view}`
+  link.dataset.focusKey = focusKey
   if (label) link.setAttribute("aria-label", label)
   link.addEventListener("click", () => openReview(view))
   return link
@@ -898,23 +900,55 @@ function renderDecisionBrief(run) {
     section.setAttribute("aria-labelledby", "gov-brief-title")
     byId("run-state").after(section)
   }
-  const brief = decisionBrief(run)
-  const decided = brief ? undefined : decisionNotices.get(run.runId)
-  section.hidden = !brief && !decided
+  // One brief per pending approval, each with its own risk and its own IDs.
+  const briefs = pendingApprovals(run)
+    .map((approval) => decisionBrief(run, approval))
+    .filter(Boolean)
+  const decided = briefs.length ? undefined : decisionNotices.get(run.runId)
+  section.hidden = !briefs.length && !decided
   section.replaceChildren()
+  delete section.dataset.status
   if (decided) {
     renderDecisionNotice(section, decided)
     return
   }
-  if (!brief) return
-  section.dataset.level = brief.level
+  if (!briefs.length) return
+  const order = ["low", "medium", "warn", "blocked"]
+  section.dataset.level = briefs.reduce(
+    (top, brief) => (order.indexOf(brief.level) > order.indexOf(top) ? brief.level : top),
+    "low",
+  )
   const head = node("div", undefined, "gov-brief-head")
-  const title = node("h3", "Your decision", "gov-brief-title")
+  const title = node("h3", briefs.length > 1 ? `Your decisions (${briefs.length})` : "Your decision", "gov-brief-title")
   title.id = "gov-brief-title"
-  const risk = node("span", `${brief.risk[0].toUpperCase()}${brief.risk.slice(1)} risk`, "gov-risk")
-  risk.dataset.risk = brief.risk
-  head.append(title, risk)
+  head.append(title)
+  if (briefs.length === 1) head.append(riskPill(briefs[0].risk))
   section.append(head)
+  for (const brief of briefs) {
+    const block = briefs.length > 1 ? node("section", undefined, "gov-brief-item") : section
+    if (briefs.length > 1) {
+      block.dataset.level = brief.level
+      const itemHead = node("div", undefined, "gov-brief-head")
+      const name = node("h4", brief.title || "Patch approval", "gov-brief-item-title")
+      name.id = `gov-brief-${brief.approvalId}`
+      block.setAttribute("aria-labelledby", name.id)
+      itemHead.append(name, riskPill(brief.risk), node("code", brief.approvalId, "gov-brief-id"))
+      block.append(itemHead)
+      section.append(block)
+    }
+    renderBriefBody(block, brief)
+  }
+  section.append(node("p", "The browser cannot approve or deny. Run the command in your terminal.", "gov-note"))
+}
+
+function riskPill(risk) {
+  const pill = node("span", `${risk[0].toUpperCase()}${risk.slice(1)} risk`, "gov-risk")
+  pill.dataset.risk = risk
+  return pill
+}
+
+function renderBriefBody(block, brief) {
+  const key = `brief:${brief.approvalId}`
   if (brief.warnings.length) {
     const list = node("ul", undefined, "gov-warnings")
     list.setAttribute("aria-label", "Warnings")
@@ -923,9 +957,9 @@ function renderDecisionBrief(run) {
       item.append(icon("info"), node("span", warning))
       list.append(item)
     }
-    section.append(list)
+    block.append(list)
   }
-  section.append(node("p", brief.headline, "gov-headline"))
+  block.append(node("p", brief.headline, "gov-headline"))
   if (brief.level !== "low") {
     const facts = node("dl", undefined, "gov-facts")
     const fact = (label, value) => {
@@ -941,24 +975,24 @@ function renderDecisionBrief(run) {
         plural(brief.changes, "file"),
         "changes",
         `${plural(brief.changes, "file")} changed. Open the changes`,
+        `${key}:changes`,
       ),
     )
-    fact("Checks", reviewLink(brief.checks, "checks", `${brief.checks}. Open the checks`))
+    fact("Checks", reviewLink(brief.checks, "checks", `${brief.checks}. Open the checks`, `${key}:checks`))
     if (brief.consequence) fact("If approved", brief.consequence)
-    section.append(facts)
+    block.append(facts)
   }
   if (brief.nudge) {
     const open = node("button", undefined, "button primary")
     open.type = "button"
-    open.dataset.focusKey = "brief:open-changes"
+    open.dataset.focusKey = `${key}:open-changes`
     open.append(node("span", "Open the changes"))
     open.addEventListener("click", () => openReview("changes"))
     const actions = node("div", undefined, "gov-actions")
     actions.append(open)
-    section.append(actions)
+    block.append(actions)
   }
-  section.append(...briefCommands(brief, "brief"))
-  section.append(node("p", "The browser cannot approve or deny. Run the command in your terminal.", "gov-note"))
+  block.append(...briefCommands(brief, key))
 }
 
 function renderRunState(run) {
