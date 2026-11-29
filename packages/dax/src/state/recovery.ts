@@ -171,13 +171,19 @@ export async function markRunInterrupted(runId: string): Promise<RunState | unde
   if (!state || isTerminalStatus(state.status)) return undefined
 
   const { RunLifecycle } = await import("./run-lifecycle")
-  return RunLifecycle.transition(runId, "failed", "run_failed", {
-    error: {
-      code: "run_interrupted",
-      message: `Run stopped without completing while in "${state.status}". Its process is gone.`,
-      retryable: true,
-    },
-  })
+  return RunLifecycle.transition(runId, "failed", "run_failed", { error: interruptedRunError(state.status) })
+}
+
+/** Error code of a run that recovery closed out. */
+export const RUN_INTERRUPTED = "run_interrupted"
+
+/** The error recovery records when it closes out a stranded run. */
+export function interruptedRunError(status: string) {
+  return {
+    code: RUN_INTERRUPTED,
+    message: `Run stopped without completing while in "${status}". Its process is gone.`,
+    retryable: true,
+  }
 }
 
 /**

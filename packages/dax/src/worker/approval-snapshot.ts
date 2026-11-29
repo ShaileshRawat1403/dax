@@ -277,7 +277,7 @@ export function repoRunner(repoPath: string): GitRunner {
 }
 
 /** Both pins, read by exact name. A symbolic pin is never treated as holding a value. */
-async function readPinsLiterally(git: GitRunner, runId: string) {
+export async function readPinsLiterally(git: GitRunner, runId: string) {
   const refs = snapshotRefs(runId)
   return {
     base: await readRefLiterally(git, refs.base),
@@ -285,7 +285,7 @@ async function readPinsLiterally(git: GitRunner, runId: string) {
   }
 }
 
-function describeRef(ref: string, state: RefState) {
+export function describeRef(ref: string, state: RefState) {
   return state.kind === "symbolic"
     ? `${ref} is a symbolic ref to ${state.target}`
     : `${ref} holds ${state.kind === "direct" ? state.oid : "nothing"}`

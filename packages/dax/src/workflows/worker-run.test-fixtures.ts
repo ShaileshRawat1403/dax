@@ -6,8 +6,9 @@
  */
 import os from "os"
 import path from "path"
-import { mkdirSync, mkdtempSync, writeFileSync } from "fs"
-import { WorkerRunEffects, type WorkerRunWorkflow } from "./worker-run"
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync, writeSync } from "fs"
+import { WorkerRunEffects, type WorkerRunWorkflow, type WorkerRunEffectsShape } from "./worker-run"
+import { pinSnapshot } from "@/worker/approval-snapshot"
 import { createWorkflow } from "./registry"
 import { firstEventByType, runWorkflowAndCaptureEvents } from "./workflow-event-harness"
 import { ExecutionContract, type RuntimePolicy } from "@/execution/execution-contract"
@@ -90,6 +91,26 @@ export type WorkerRunOutcome =
   | "verification_changes_file"
   | "latin1"
   | "worker_exits_with_secret_in_stderr"
+  /** Pin the snapshot, report it on stdout, then SIGKILL the process before the draft or approval request. */
+  | "crash_after_pin"
+  /** Pin the snapshot, report it on stdout, then wait for DAX_FIXTURE_RESUME_FILE before carrying on. */
+  | "pause_after_pin"
+
+/** Marks the stdout line holding { runId, repo, snapshot } once the pins exist. */
+export const PINNED_MARK = "DAX_FIXTURE_PINNED "
+
+/** pinSnapshot for the crash-window outcomes: the real pin, then the interruption. */
+function stopAfterPin(outcome: "crash_after_pin" | "pause_after_pin", runId: string, repo: string) {
+  const pin: WorkerRunEffectsShape["pinSnapshot"] = async (checkoutPath, snapshot) => {
+    await pinSnapshot(checkoutPath, snapshot)
+    writeSync(1, `${PINNED_MARK}${JSON.stringify({ runId, repo, snapshot })}\n`)
+    if (outcome === "crash_after_pin") process.kill(process.pid, "SIGKILL")
+    const resume = process.env.DAX_FIXTURE_RESUME_FILE
+    if (!resume) throw new Error("pause_after_pin needs DAX_FIXTURE_RESUME_FILE")
+    while (!existsSync(resume)) await Bun.sleep(25)
+  }
+  return pin
+}
 
 /** A worker stderr that holds a secret and is longer than the operator-facing bound. */
 export const NOISY_STDERR = `config api_key=sk-ant-${"a".repeat(24)} failed\n${"x".repeat(1500)}`
@@ -140,6 +161,9 @@ export async function sessionWorkerRun(
     },
   })
   WorkerRunEffects.set({
+    ...(outcome === "crash_after_pin" || outcome === "pause_after_pin"
+      ? { pinSnapshot: stopAfterPin(outcome, runId, repo) }
+      : {}),
     async runWorker(_invocation, cwd) {
       if (outcome === "worker_exits_with_secret_in_stderr")
         return { ...workerResult, exitCode: 3, stderr: NOISY_STDERR }
