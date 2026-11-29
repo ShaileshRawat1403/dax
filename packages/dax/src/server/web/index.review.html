@@ -178,11 +178,56 @@
         <button id="refresh" class="icon-button" type="button" aria-label="Refresh" title="Refresh">
           <svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg>
         </button>
-        <button id="theme" class="icon-button" type="button" aria-label="Switch color theme" title="Switch theme">
-          <svg class="icon theme-light" aria-hidden="true"><use href="#i-moon" /></svg>
-          <svg class="icon theme-dark" aria-hidden="true"><use href="#i-sun" /></svg>
+        <button
+          id="workspace-menu-button"
+          class="icon-button workspace-menu-button"
+          type="button"
+          popovertarget="workspace-menu"
+          aria-controls="workspace-menu"
+          aria-expanded="false"
+          aria-label="Workspace menu"
+          title="Workspace menu"
+        >
+          <span class="workspace-monogram" aria-hidden="true">D</span>
         </button>
       </header>
+
+      <nav id="workspace-menu" class="workspace-menu" popover aria-label="Workspace menu">
+        <a class="workspace-menu-context" data-workspace-section="project" href="/review?section=project" autofocus>
+          <span class="workspace-monogram" aria-hidden="true">D</span>
+          <span class="workspace-menu-identity">
+            <strong id="workspace-menu-heading">DAX workspace</strong>
+            <span id="workspace-menu-access">Local workspace</span>
+          </span>
+          <svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg>
+        </a>
+        <div class="workspace-menu-group">
+          <a class="workspace-menu-row" data-workspace-section="plugins" href="/review?section=plugins">
+            <svg class="icon" aria-hidden="true"><use href="#i-command" /></svg>Plugins &amp; skills
+          </a>
+          <a class="workspace-menu-row" data-workspace-section="governance" href="/review?section=governance">
+            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg>Governance
+          </a>
+          <button id="workspace-review-queue" class="workspace-menu-row" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-inbox" /></svg>Review queue
+            <span id="workspace-menu-review-count" class="workspace-menu-count" hidden></span>
+          </button>
+        </div>
+        <div class="workspace-menu-group">
+          <a class="workspace-menu-row" data-workspace-section="account" href="/review?section=account">
+            <svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>Account &amp; settings
+          </a>
+          <button id="theme" class="workspace-menu-row" type="button">
+            <svg class="icon theme-light" aria-hidden="true"><use href="#i-moon" /></svg>
+            <svg class="icon theme-dark" aria-hidden="true"><use href="#i-sun" /></svg>
+            <span id="workspace-menu-theme">Switch color theme</span>
+          </button>
+          <button id="workspace-help" class="workspace-menu-row" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-keyboard" /></svg>Keyboard shortcuts
+            <kbd>?</kbd>
+          </button>
+        </div>
+      </nav>
 
       <aside id="run-sidebar" class="sidebar" aria-label="Workspace history">
         <div class="sidebar-top">

@@ -162,6 +162,9 @@ test("web review reads a project's durable worker review and serves the browser 
       'id="palette"',
       'id="templates"',
       'id="project-page"',
+      'popovertarget="workspace-menu"',
+      'id="workspace-menu-access"',
+      'id="workspace-menu-review-count"',
       'id="visit-briefing"',
       'id="run-safeguards"',
     ])

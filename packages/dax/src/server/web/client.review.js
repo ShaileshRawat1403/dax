@@ -222,6 +222,9 @@ function renderQueue() {
   byId("next-review").hidden = pending.length === 0
   byId("review-count").textContent = pending.length ? String(pending.length) : ""
   pendingCount = pending.length
+  const menuCount = byId("workspace-menu-review-count")
+  menuCount.hidden = pendingCount === 0
+  menuCount.textContent = String(pendingCount)
   const railBadge = byId("rail-queue-badge")
   railBadge.textContent = pending.length ? String(pending.length) : ""
   railBadge.hidden = !pending.length
@@ -268,8 +271,9 @@ function syncRailCurrent() {
     if (id === current) byId(id).setAttribute("aria-current", "page")
     else byId(id).removeAttribute("aria-current")
   }
-  for (const link of document.querySelectorAll(".workspace-sections a")) {
-    if (link.dataset.section === route.section) link.setAttribute("aria-current", "page")
+  for (const link of document.querySelectorAll(".workspace-sections a, [data-workspace-section]")) {
+    if ((link.dataset.section ?? link.dataset.workspaceSection) === route.section)
+      link.setAttribute("aria-current", "page")
     else link.removeAttribute("aria-current")
   }
 }
@@ -1243,6 +1247,12 @@ async function loadProject() {
   const crumb = byId("project-name")
   crumb.textContent = name || "DAX"
   crumb.title = project?.repository ?? ""
+  byId("workspace-menu-heading").textContent = name || "DAX workspace"
+  byId("workspace-menu-access").textContent = project
+    ? project.canChat
+      ? "Local access enabled"
+      : "Read-only workspace"
+    : "Workspace unavailable"
   const starterProject = byId("starter-project")
   starterProject.textContent = name || "This project"
   starterProject.parentElement.title = project?.repository ?? "Repository"
@@ -1869,6 +1879,32 @@ divider.addEventListener("keydown", (event) => {
 
 /* ---------- Theme ---------- */
 
+const workspaceMenu = byId("workspace-menu")
+const workspaceMenuButton = byId("workspace-menu-button")
+workspaceMenu.addEventListener("toggle", () => {
+  workspaceMenuButton.setAttribute("aria-expanded", String(workspaceMenu.matches(":popover-open")))
+})
+for (const link of workspaceMenu.querySelectorAll("[data-workspace-section]")) {
+  link.href = reviewProjectUrl(link.getAttribute("href"))
+  link.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    workspaceMenu.hidePopover()
+    navigate("section=" + link.dataset.workspaceSection)
+    byId("project-title").focus()
+  })
+}
+byId("workspace-review-queue").addEventListener("click", () => {
+  workspaceMenu.hidePopover()
+  workspaceMenuButton.focus()
+  openQueue()
+})
+byId("workspace-help").addEventListener("click", () => {
+  workspaceMenu.hidePopover()
+  workspaceMenuButton.focus()
+  openShortcuts()
+})
+
 const themeButton = byId("theme")
 const themeKey = "dax-workspace-theme"
 let theme = null
@@ -1884,7 +1920,7 @@ function renderTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light"
   const label = dark ? "Switch to light theme" : "Switch to dark theme"
   themeButton.setAttribute("aria-label", label)
-  themeButton.title = label
+  byId("workspace-menu-theme").textContent = label
 }
 
 themeButton.addEventListener("click", () => {
@@ -1943,6 +1979,12 @@ function paletteCommands() {
       icon: info.icon,
       run: () => navigate("section=" + section),
     })),
+    {
+      label: "Open workspace menu",
+      keywords: "account settings projects help",
+      icon: "info",
+      run: () => workspaceMenuButton.click(),
+    },
     {
       label: dark ? "Switch to light theme" : "Switch to dark theme",
       keywords: "theme appearance mode",
@@ -2100,6 +2142,14 @@ function isTyping(target) {
 
 document.addEventListener("keydown", (event) => {
   if (palette.open || shortcutSheet.open) return
+  if (workspaceMenu.matches(":popover-open")) {
+    if (event.key === "Escape") {
+      event.preventDefault()
+      workspaceMenu.hidePopover()
+      workspaceMenuButton.focus()
+    }
+    return
+  }
   if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key === "Enter" && !event.isComposing) {
     event.preventDefault()
     chat.create()
