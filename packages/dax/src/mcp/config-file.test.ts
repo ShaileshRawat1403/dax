@@ -146,13 +146,20 @@ describe("project servers are editable, inherited servers are read-only", () => 
     await change({ action: "add", name: "docs", version: await version(), server: remote() })
     const { servers } = await project(() => listServers())
     expect(servers).toEqual([
-      expect.objectContaining({ name: "docs", scope: "project", editable: true, url: "https://mcp.example.com/mcp" }),
+      expect.objectContaining({
+        name: "docs",
+        scope: "project",
+        editable: true,
+        host: "https://mcp.example.com",
+        urlPathHidden: true,
+      }),
       {
         name: "shared",
         scope: "inherited",
         editable: false,
         type: "remote",
-        url: "https://global.example.com/mcp",
+        host: "https://global.example.com",
+        urlPathHidden: true,
         enabled: true,
       },
     ])
@@ -295,6 +302,7 @@ describe("local servers need a confirmation of the exact command", () => {
       status: "confirm",
       confirmation: expect.any(String),
       command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "./docs"],
+      keptArguments: 0,
       environment: ["LOG_LEVEL"],
     })
     expect(await Bun.file(projectFile()).exists()).toBe(false)
@@ -373,7 +381,7 @@ describe("local servers need a confirmation of the exact command", () => {
     await fs.writeFile(projectFile(), JSON.stringify({ mcp: { files: { type: "local", command: ["echo"] } } }))
     const { servers } = await project(() => listServers())
     expect(servers).toEqual([
-      expect.objectContaining({ name: "files", type: "local", needsTrust: true, command: ["echo"] }),
+      expect.objectContaining({ name: "files", type: "local", needsTrust: true, program: "echo", argumentCount: 0 }),
     ])
     expect(await project(async () => (await Config.get()).mcp?.files)).toBeUndefined()
   })
@@ -531,6 +539,135 @@ describe("input validation", () => {
     expect(parse({ ...base, extra: true, server: remote() })).toBe(false)
     expect(parse({ ...base, server: remote(undefined, { headers: [{ name: "A", value: "x", keep: true }] }) })).toBe(
       false,
+    )
+  })
+})
+
+describe("saved URLs and arguments stay on the server", () => {
+  const keyedUrl = "https://mcp.example.com/k3y-in-path/sse"
+  beforeEach(async () => {
+    await fs.writeFile(
+      projectFile(),
+      JSON.stringify({
+        mcp: {
+          docs: { type: "remote", url: keyedUrl },
+          files: { type: "local", command: ["npx", "--token", "tok-in-arg", "./docs"] },
+        },
+      }),
+    )
+  })
+
+  test("the listing shows only the host and the program", async () => {
+    const { servers } = await project(() => listServers())
+    const text = JSON.stringify(servers)
+    expect(text).not.toContain("k3y-in-path")
+    expect(text).not.toContain("tok-in-arg")
+    expect(servers.find((server) => server.name === "docs")).toMatchObject({
+      host: "https://mcp.example.com",
+      urlPathHidden: true,
+    })
+    expect(servers.find((server) => server.name === "files")).toMatchObject({ program: "npx", argumentCount: 3 })
+  })
+
+  test("an edit can keep the saved URL without sending it", async () => {
+    await change({
+      action: "edit",
+      name: "docs",
+      version: await version(),
+      server: { type: "remote", keepUrl: true, enabled: false },
+    })
+    expect(JSON.parse(await read()).mcp.docs).toEqual({ type: "remote", url: keyedUrl, enabled: false })
+  })
+
+  test("the URL must be either new or kept, and add has nothing to keep", async () => {
+    const seen = await version()
+    await expectError(change({ action: "edit", name: "docs", version: seen, server: { type: "remote" } }), "invalid")
+    await expectError(
+      change({
+        action: "edit",
+        name: "docs",
+        version: seen,
+        server: { type: "remote", url: "https://a.example.com/mcp", keepUrl: true },
+      }),
+      "invalid",
+    )
+    await expectError(
+      change({ action: "add", name: "fresh", version: seen, server: { type: "remote", keepUrl: true } }),
+      "invalid",
+    )
+  })
+
+  test("kept arguments are confirmed by count and never echoed back", async () => {
+    const seen = await version()
+    const edit = {
+      type: "local",
+      command: "npx",
+      keepArgs: true,
+      environment: [{ name: "MODE", value: "{env:MODE}" }],
+    }
+    const first = await change({ action: "edit", name: "files", version: seen, server: edit })
+    expect(first).toMatchObject({ status: "confirm", command: ["npx"], keptArguments: 3, environment: ["MODE"] })
+    expect(JSON.stringify(first)).not.toContain("tok-in-arg")
+    if (first.status !== "confirm") throw new Error("expected a confirmation")
+    await change({
+      action: "edit",
+      name: "files",
+      version: seen,
+      server: { ...edit, confirmation: first.confirmation },
+    })
+    expect(JSON.parse(await read()).mcp.files).toEqual({
+      type: "local",
+      command: ["npx", "--token", "tok-in-arg", "./docs"],
+      environment: { MODE: "{env:MODE}" },
+    })
+  })
+
+  test("new arguments replace the saved ones, and an empty list removes them", async () => {
+    const seen = await version()
+    const replace = { type: "local", command: "npx", args: ["./other"] }
+    const first = await change({ action: "edit", name: "files", version: seen, server: replace })
+    if (first.status !== "confirm") throw new Error("expected a confirmation")
+    expect(first).toMatchObject({ command: ["npx", "./other"], keptArguments: 0 })
+    await change({
+      action: "edit",
+      name: "files",
+      version: seen,
+      server: { ...replace, confirmation: first.confirmation },
+    })
+    expect(JSON.parse(await read()).mcp.files.command).toEqual(["npx", "./other"])
+
+    const next = await version()
+    const none = { type: "local", command: "npx", args: [] }
+    const prompt = await change({ action: "edit", name: "files", version: next, server: none })
+    if (prompt.status !== "confirm") throw new Error("expected a confirmation")
+    await change({
+      action: "edit",
+      name: "files",
+      version: next,
+      server: { ...none, confirmation: prompt.confirmation },
+    })
+    expect(JSON.parse(await read()).mcp.files.command).toEqual(["npx"])
+  })
+
+  test("keeping and replacing arguments at once is refused, and add has nothing to keep", async () => {
+    const seen = await version()
+    await expectError(
+      change({
+        action: "edit",
+        name: "files",
+        version: seen,
+        server: { type: "local", command: "npx", args: ["x"], keepArgs: true },
+      }),
+      "invalid",
+    )
+    await expectError(
+      change({
+        action: "add",
+        name: "fresh",
+        version: seen,
+        server: { type: "local", command: "npx", keepArgs: true },
+      }),
+      "invalid",
     )
   })
 })

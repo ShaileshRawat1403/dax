@@ -1055,14 +1055,18 @@ function connectionEditor(server, done) {
   form.append(typeGroup)
 
   const remote = node("div", undefined, "extension-editor")
-  const url = textInput(server?.urlHidden ? "" : (server?.url ?? ""), "https://example.com/mcp")
+  // Saved URLs and arguments can hold keys, so they are never sent back here.
+  // Like the secret fields, a blank field keeps the saved value.
+  const savedUrl = editing && server.type === "remote"
+  const url = textInput("", "https://example.com/mcp")
   url.type = "url"
+  if (savedUrl) url.placeholder = `Saved URL on ${server.host ?? "this server"} is hidden. Leave blank to keep it.`
   remote.append(
     editorField(
       "Server URL",
       url,
-      server?.urlHidden
-        ? "The saved URL contains a password or query and is hidden. Enter it again to save changes."
+      savedUrl
+        ? "Type a full URL to replace the saved one. HTTPS, or HTTP for localhost."
         : "HTTPS, or HTTP for localhost.",
     ),
   )
@@ -1070,12 +1074,29 @@ function connectionEditor(server, done) {
   remote.append(headers.element)
 
   const local = node("div", undefined, "extension-editor")
-  const command = textInput(server?.command?.[0] ?? "", "npx")
+  const command = textInput(server?.program ?? "", "npx")
   const args = node("textarea", undefined, "skill-search extension-args")
   args.rows = 3
   args.spellcheck = false
   args.placeholder = "-y\n@modelcontextprotocol/server-filesystem\n./docs"
-  args.value = (server?.command ?? []).slice(1).join("\n")
+  const savedArgs = editing && server.type === "local" ? (server.argumentCount ?? 0) : 0
+  const plural = (count) => `${count} saved argument${count === 1 ? "" : "s"}`
+  let clearArgs = false
+  const clear = node("button", "Remove saved arguments", "text-button")
+  clear.type = "button"
+  clear.hidden = !savedArgs
+  function syncArgs() {
+    if (!savedArgs) return
+    args.placeholder = clearArgs
+      ? "Saved arguments will be removed. Type new ones, one per line, or leave blank."
+      : `${plural(savedArgs)} hidden. Leave blank to keep them, or type new ones to replace them.`
+    clear.textContent = clearArgs ? "Keep saved arguments" : "Remove saved arguments"
+  }
+  clear.addEventListener("click", () => {
+    clearArgs = !clearArgs
+    syncArgs()
+  })
+  syncArgs()
   const environment = secretRows("variable", server?.environment)
   local.append(
     node(
@@ -1085,6 +1106,7 @@ function connectionEditor(server, done) {
     ),
     editorField("Command", command),
     editorField("Arguments", args, "One argument per line."),
+    clear,
     environment.element,
   )
   form.append(remote, local)
@@ -1139,15 +1161,21 @@ function connectionEditor(server, done) {
   }
 
   function payload(confirmation) {
+    const typedArgs = args.value
+      .split("\n")
+      .map((line) => line.replace(/\r$/, ""))
+      .filter((line) => line.length)
     const server = types.remote.checked
-      ? { type: "remote", url: url.value.trim(), headers: headers.read(), enabled: enabled.checked }
+      ? {
+          type: "remote",
+          ...(savedUrl && !url.value.trim() ? { keepUrl: true } : { url: url.value.trim() }),
+          headers: headers.read(),
+          enabled: enabled.checked,
+        }
       : {
           type: "local",
           command: command.value.trim(),
-          args: args.value
-            .split("\n")
-            .map((line) => line.replace(/\r$/, ""))
-            .filter((line) => line.length),
+          ...(savedArgs && !clearArgs && !typedArgs.length ? { keepArgs: true } : { args: typedArgs }),
           environment: environment.read(),
           enabled: enabled.checked,
           ...(confirmation ? { confirmation } : {}),
@@ -1186,6 +1214,9 @@ function connectionEditor(server, done) {
     confirm.replaceChildren(
       node("p", "DAX will run this command on this computer once the project is trusted:", "extension-field-title"),
       node("pre", result.command.map(shellQuote).join(" "), "skill-content extension-command"),
+      ...(result.keptArguments
+        ? [node("p", `Followed by its ${plural(result.keptArguments)}, unchanged and not shown.`, "hint")]
+        : []),
       ...(result.environment.length ? [node("p", "With these environment variables:", "hint"), list] : []),
       node("div", undefined, "extension-actions"),
     )
@@ -1206,7 +1237,7 @@ function connectionEditor(server, done) {
   form.addEventListener("submit", (event) => {
     event.preventDefault()
     if (!name.value.trim()) return show("Enter a server name.")
-    if (types.remote.checked && !url.value.trim()) return show("Enter the server URL.")
+    if (types.remote.checked && !savedUrl && !url.value.trim()) return show("Enter the server URL.")
     if (types.local.checked && !command.value.trim()) return show("Enter the command to run.")
     send(payload(), (editing ? "Saved " : "Added ") + name.value.trim())
   })
@@ -1260,7 +1291,13 @@ function renderConnection(server) {
   const change = node("button", undefined, "button")
   change.type = "button"
   header.append(label, change)
-  const target = server.type === "local" && server.command ? server.command.map(shellQuote).join(" ") : server.url
+  const target =
+    server.type === "local" && server.program
+      ? shellQuote(server.program) +
+        (server.argumentCount
+          ? ` · ${server.argumentCount} saved argument${server.argumentCount === 1 ? "" : "s"}`
+          : "")
+      : server.host && server.host + (server.urlPathHidden ? "/…" : "")
   const origin = node("p", serverOrigin(server), "hint")
   const message = node("p", undefined, "hint")
   message.setAttribute("role", "status")

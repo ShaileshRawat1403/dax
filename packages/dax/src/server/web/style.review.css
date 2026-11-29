@@ -3212,7 +3212,8 @@ button.tray-chip[aria-expanded="true"] {
   align-items: center;
   gap: 8px;
 }
-.extension-secrets > .text-button {
+.extension-secrets > .text-button,
+.extension-editor > .text-button {
   justify-self: start;
 }
 .extension-args {

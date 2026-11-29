@@ -117,7 +117,10 @@ const version = z.string().min(1).max(128)
 const remoteInput = z
   .object({
     type: z.literal("remote"),
-    url: serverUrl,
+    // The saved URL never reaches the browser, so an edit either sends a new
+    // URL or asks to keep the saved one.
+    url: serverUrl.optional(),
+    keepUrl: z.literal(true).optional(),
     headers: z.array(secretInput(headerName)).max(MAX_ENTRIES).default([]),
     enabled: z.boolean().default(true),
   })
@@ -127,7 +130,10 @@ const localInput = z
   .object({
     type: z.literal("local"),
     command: commandPart(1024).pipe(z.string().trim().min(1, "Enter the command to run.")),
-    args: z.array(commandPart(4096)).max(64).default([]),
+    // Arguments can carry keys, so they are write-only like secrets: send new
+    // arguments, or keep the saved ones.
+    args: z.array(commandPart(4096)).max(64).optional(),
+    keepArgs: z.literal(true).optional(),
     environment: z.array(secretInput(environmentName)).max(MAX_ENTRIES).default([]),
     enabled: z.boolean().default(true),
     confirmation: z.string().max(512).optional(),
@@ -262,9 +268,13 @@ export type ServerView = {
   scope: "project" | "inherited"
   editable: boolean
   type?: "remote" | "local"
-  url?: string
-  urlHidden?: boolean
-  command?: string[]
+  /** Scheme and host only. A URL path or query can carry a key. */
+  host?: string
+  /** The saved URL has a path or query that is kept on the server. */
+  urlPathHidden?: boolean
+  /** The program a local server runs. Its arguments stay on the server. */
+  program?: string
+  argumentCount?: number
   headers?: SecretView[]
   environment?: SecretView[]
   enabled: boolean
@@ -280,10 +290,11 @@ function secretView(values: unknown): SecretView[] {
   )
 }
 
-function safeUrl(value: unknown) {
-  if (typeof value !== "string" || !URL.canParse(value)) return undefined
+/** What the browser may see of a server URL: its scheme and host. */
+function urlView(value: unknown): Pick<ServerView, "host" | "urlPathHidden"> {
+  if (typeof value !== "string" || !URL.canParse(value)) return { urlPathHidden: true }
   const url = new URL(value)
-  return url.origin + url.pathname
+  return { host: url.origin, urlPathHidden: url.pathname !== "/" || Boolean(url.search) || Boolean(url.hash) }
 }
 
 /**
@@ -333,13 +344,11 @@ export async function listServers(): Promise<{ target: ManagementState; servers:
     }
     if (entry.type === "local") {
       view.needsTrust = !(name in effective)
-      if (view.editable) {
-        view.command = entry.command
-        view.environment = secretView(entry.environment)
-      }
+      view.program = entry.command[0]
+      view.argumentCount = Math.max(0, entry.command.length - 1)
+      if (view.editable) view.environment = secretView(entry.environment)
     } else {
-      view.url = serverUrl.safeParse(entry.url).success ? entry.url : safeUrl(entry.url)
-      view.urlHidden = view.url !== entry.url
+      Object.assign(view, urlView(entry.url))
       if (view.editable) view.headers = secretView(entry.headers)
     }
     if (found.length > 1) view.note = "Defined in more than one project file. Edit those files directly."
@@ -355,7 +364,7 @@ export async function listServers(): Promise<{ target: ManagementState; servers:
       scope: "inherited",
       editable: false,
       type: parsed.success ? parsed.data.type : undefined,
-      url: parsed.success && parsed.data.type === "remote" ? safeUrl(parsed.data.url) : undefined,
+      ...(parsed.success && parsed.data.type === "remote" ? urlView(parsed.data.url) : {}),
       enabled: (raw as { enabled?: boolean }).enabled !== false,
     })
   }
@@ -441,6 +450,9 @@ async function writeAtomically(file: string, text: string, expected: string) {
   await writeFile(temporary, text, { mode, flag: "wx" })
   try {
     // Last look before replacing: another editor may have saved meanwhile.
+    // Known limit: an editor outside DAX that saves in the instant between this
+    // check and the rename below can still lose that save. No lock exists that
+    // every editor honours; DAX's own writers are serialized by the lock above.
     if (fingerprint(await readText(file)) !== expected) throw staleError(file)
     await rename(temporary, file)
   } catch (error) {
@@ -471,7 +483,15 @@ export async function writeMcpEntry(file: string, name: string, entry: Config.Mc
 
 export type ChangeResult =
   | { status: "saved" | "removed"; file: string; version: string }
-  | { status: "confirm"; confirmation: string; command: string[]; environment: string[] }
+  | {
+      status: "confirm"
+      confirmation: string
+      /** The program and the arguments typed in this request. */
+      command: string[]
+      /** Saved arguments that stay as they are. Their values are never returned. */
+      keptArguments: number
+      environment: string[]
+    }
 
 /**
  * Applies a web change to the project config file. The caller must already
@@ -528,12 +548,27 @@ export async function applyChange(change: McpChange): Promise<ChangeResult> {
   }
 
   let entry: RawEntry
+  let keptArguments = 0
   if (input.type === "remote") {
-    entry = { type: "remote", url: input.url, ...preserved }
+    if ((input.url === undefined) === (input.keepUrl === undefined))
+      throw new McpConfigError("invalid", "Enter the server URL, or keep the saved one.")
+    const url = input.keepUrl ? existing?.url : input.url
+    if (typeof url !== "string") throw new McpConfigError("invalid", "There is no saved URL to keep. Enter one.")
+    entry = { type: "remote", url, ...preserved }
     const headers = resolveSecrets("header", input.headers, existing?.headers)
     if (headers) entry.headers = headers
   } else {
-    entry = { type: "local", command: [input.command, ...input.args], ...preserved }
+    if (input.keepArgs && input.args !== undefined)
+      throw new McpConfigError("invalid", "Enter new arguments or keep the saved ones, not both.")
+    let args = input.args ?? []
+    if (input.keepArgs) {
+      const saved = existing?.command
+      if (!Array.isArray(saved) || !saved.every((part) => typeof part === "string"))
+        throw new McpConfigError("invalid", "There are no saved arguments to keep. Enter them.")
+      args = saved.slice(1)
+      keptArguments = args.length
+    }
+    entry = { type: "local", command: [input.command, ...args], ...preserved }
     const environment = resolveSecrets("variable", input.environment, existing?.environment)
     if (environment) entry.environment = environment
   }
@@ -548,7 +583,8 @@ export async function applyChange(change: McpChange): Promise<ChangeResult> {
       return {
         status: "confirm",
         confirmation: issueConfirmation(payload),
-        command: entry.command as string[],
+        command: [input.command, ...(input.keepArgs ? [] : (input.args ?? []))],
+        keptArguments,
         environment: Object.keys((entry.environment as Record<string, string> | undefined) ?? {}),
       }
     }
