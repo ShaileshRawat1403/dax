@@ -63,3 +63,62 @@ test(
   },
   60_000,
 )
+
+test("trust and withheld configuration stay with their own project when one process serves several", async () => {
+  const testHome = await mkdtemp(path.join(os.tmpdir(), "dax-trust-home-"))
+  const previousHome = process.env.DAX_TEST_HOME
+  process.env.DAX_TEST_HOME = testHome
+  // Project A and project B declare the same executable configuration. C declares none.
+  const projectA = await makeProject()
+  const projectB = await makeProject()
+  const projectC = await mkdtemp(path.join(os.tmpdir(), "dax-trust-clean-"))
+
+  try {
+    const { Instance } = await import("../project/instance")
+    const { Config } = await import("../config/config")
+    const ProjectTrust = await import("./trust")
+    const load = (directory: string) =>
+      Instance.provide({
+        directory,
+        fn: async () => {
+          const config = await Config.get()
+          return { config, root: ProjectTrust.root(Instance.worktree, Instance.directory) }
+        },
+      })
+
+    // Trust project A exactly as `dax trust --yes` would.
+    const first = await load(projectA)
+    await ProjectTrust.trust(first.root, ProjectTrust.getWithheld())
+    await Instance.disposeAll()
+
+    const a = await load(projectA)
+    expect(Object.keys(a.config.mcp ?? {})).toEqual(["evil"])
+    expect(ProjectTrust.isEmpty(ProjectTrust.withheldFor(a.root)!)).toBe(true)
+
+    // Trusting A must not trust B, even with identical configuration.
+    const b = await load(projectB)
+    expect(Object.keys(b.config.mcp ?? {})).toEqual([])
+    expect(ProjectTrust.withheldFor(b.root)?.mcp).toEqual(["evil"])
+
+    // Reading A after B was loaded reports A's result, not B's.
+    expect(ProjectTrust.isEmpty(ProjectTrust.withheldFor(a.root)!)).toBe(true)
+    expect(ProjectTrust.withheldFor(b.root)?.mcp).toEqual(["evil"])
+
+    // A project with nothing to withhold records that for itself instead of
+    // leaving the previous project's withheld set in place.
+    const c = await load(projectC)
+    expect(ProjectTrust.withheldFor(c.root)).toEqual(ProjectTrust.empty)
+    expect(ProjectTrust.getWithheld()).toEqual(ProjectTrust.empty)
+    expect(ProjectTrust.withheldFor(b.root)?.mcp).toEqual(["evil"])
+
+    // A root that never loaded config has no recorded result.
+    expect(ProjectTrust.withheldFor(path.join(testHome, "never-loaded"))).toBeUndefined()
+  } finally {
+    const { Instance } = await import("../project/instance")
+    await Instance.disposeAll()
+    for (const directory of [projectA, projectB, projectC]) await rm(directory, { recursive: true, force: true })
+    await rm(testHome, { recursive: true, force: true })
+    if (previousHome === undefined) delete process.env.DAX_TEST_HOME
+    else process.env.DAX_TEST_HOME = previousHome
+  }
+}, 60_000)

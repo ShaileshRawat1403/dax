@@ -347,13 +347,14 @@ export namespace Config {
     // are untouched - only what the working directory itself introduced is
     // held back, and the decision is bound to a digest of precisely that, so
     // adding a plugin to an already-trusted repo asks again.
+    const trustRoot = ProjectTrust.root(Instance.worktree, Instance.directory)
     if (ProjectTrust.isEmpty(executable)) {
+      ProjectTrust.setWithheld(ProjectTrust.empty, trustRoot)
       approvedProjectTools = []
       approvedProjectPlugins = []
     } else {
-      const trustRoot = ProjectTrust.root(Instance.worktree, Instance.directory)
       if (await ProjectTrust.isTrusted(trustRoot, executable)) {
-        ProjectTrust.setWithheld(ProjectTrust.empty)
+        ProjectTrust.setWithheld(ProjectTrust.empty, trustRoot)
         approvedProjectTools = executable.tools
         approvedProjectPlugins = executable.pluginFiles
         for (const dir of executable.install) {
@@ -368,7 +369,7 @@ export namespace Config {
         const withheldPlugins = new Set(executable.plugins)
         result.plugin = (result.plugin ?? []).filter((entry) => !withheldPlugins.has(entry))
         for (const name of executable.mcp) delete result.mcp?.[name]
-        ProjectTrust.setWithheld(executable)
+        ProjectTrust.setWithheld(executable, trustRoot)
         log.warn("withheld untrusted project configuration", {
           worktree: trustRoot,
           plugins: executable.plugins.length,
