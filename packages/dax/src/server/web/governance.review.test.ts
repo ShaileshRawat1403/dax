@@ -118,3 +118,46 @@ test("an approval without a safe ID falls back to the review command", () => {
   expect(brief.approve).toBeUndefined()
   expect(brief.review).toBe(review)
 })
+
+test("a decision from the CLI or TUI is named in plain words", () => {
+  expect(governance.decidedByLabel("cli-operator")).toBe("operator in the CLI")
+  expect(governance.decidedByLabel("tui-operator")).toBe("operator in the TUI")
+  expect(governance.decidedByLabel("release-bot")).toBe("release-bot")
+  expect(governance.decidedByLabel(undefined)).toBe("an operator")
+})
+
+test("a decision notice appears only when a pending approval was decided between two reads", () => {
+  const before = run()
+  const approved = run({}, { status: "approved", decidedBy: "cli-operator", decidedAt: "2026-11-29T10:00:00Z" })
+  expect(governance.decisionNotice(before, approved)).toEqual({
+    status: "approved",
+    text: "Approved by operator in the CLI.",
+    decidedAt: "2026-11-29T10:00:00Z",
+  })
+  const denied = run({}, { status: "rejected", decidedBy: "tui-operator" })
+  expect(governance.decisionNotice(before, denied)).toMatchObject({
+    status: "rejected",
+    text: "Denied by operator in the TUI.",
+  })
+  expect(governance.decisionNotice(before, run({}, { status: "expired" }))).toBeUndefined()
+  expect(governance.decisionNotice(before, before)).toBeUndefined()
+  expect(governance.decisionNotice(approved, approved)).toBeUndefined()
+  expect(governance.decisionNotice(undefined, approved)).toBeUndefined()
+  expect(governance.decisionNotice(before, { ...approved, runId: "ses_other" })).toBeUndefined()
+})
+
+test("only run and approval events trigger a refresh", () => {
+  expect(governance.isReviewEvent({ type: "approval.resolved", properties: {} })).toBe(true)
+  expect(governance.isReviewEvent({ type: "run.state_changed", properties: {} })).toBe(true)
+  expect(governance.isReviewEvent({ type: "message.part.updated", properties: {} })).toBe(false)
+  expect(governance.isReviewEvent(undefined)).toBe(false)
+})
+
+test("a waiting run is checked every 5 seconds at first and at most every 30 seconds later", () => {
+  expect(governance.waitingRefreshDelay(0)).toBe(5_000)
+  expect(governance.waitingRefreshDelay(119_000)).toBe(5_000)
+  expect(governance.waitingRefreshDelay(3 * 60_000)).toBe(15_000)
+  expect(governance.waitingRefreshDelay(10 * 60_000)).toBe(30_000)
+  expect(governance.waitingRefreshDelay(24 * 60 * 60_000)).toBe(30_000)
+  expect(governance.waitingRefreshDelay(Number.NaN)).toBe(5_000)
+})

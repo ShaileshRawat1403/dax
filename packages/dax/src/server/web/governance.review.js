@@ -96,3 +96,66 @@ export function decisionBrief(run) {
     review: level === "blocked" || !commands?.approve ? commands?.review : undefined,
   }
 }
+
+/* ---------- Live decisions ---------- */
+
+const actors = {
+  "cli-operator": "operator in the CLI",
+  "tui-operator": "operator in the TUI",
+}
+
+/** Who decided, in plain words. */
+export function decidedByLabel(decidedBy) {
+  if (!decidedBy) return "an operator"
+  return actors[decidedBy] ?? decidedBy.slice(0, 80)
+}
+
+/**
+ * A notice for a decision made outside the browser, found by comparing the
+ * previous read of a run with the latest one. Returns undefined when no
+ * pending approval was decided between the two reads.
+ */
+export function decisionNotice(previous, next) {
+  if (!previous || !next || previous.runId !== next.runId) return undefined
+  for (const before of previous.approvals ?? []) {
+    if (before.status !== "pending") continue
+    const after = next.approvals?.find((item) =>
+      before.approvalId ? item.approvalId === before.approvalId : item.title === before.title,
+    )
+    if (!after || after.status === "pending") continue
+    // Canonical approvals record a denial as "rejected".
+    const verb = { approved: "Approved", rejected: "Denied", denied: "Denied" }[after.status]
+    if (!verb) continue
+    return {
+      status: after.status,
+      text: `${verb} by ${decidedByLabel(after.decidedBy)}.`,
+      decidedAt: after.decidedAt,
+    }
+  }
+  return undefined
+}
+
+/** Events on the review stream that can change a run or the review queue. */
+export const reviewEventTypes = new Set([
+  "approval.requested",
+  "approval.resolved",
+  "run.state_changed",
+  "intervention.required",
+  "intervention.resolved",
+])
+
+/** True when a stream event should trigger a quiet refresh. */
+export function isReviewEvent(event) {
+  return Boolean(event && reviewEventTypes.has(event.type))
+}
+
+/**
+ * How long to wait before checking a run that waits on an operator again.
+ * The CLI decides in its own process, which sends no stream event, so the
+ * page checks every 5 seconds at first and backs off to every 30 seconds.
+ */
+export function waitingRefreshDelay(waitingForMs) {
+  if (!(waitingForMs >= 0) || waitingForMs < 2 * 60_000) return 5_000
+  if (waitingForMs < 5 * 60_000) return 15_000
+  return 30_000
+}

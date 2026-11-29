@@ -26,7 +26,7 @@ import {
 } from "/review/model.js"
 
 import { createChat } from "/review/chat.js"
-import { decisionBrief } from "/review/governance.js"
+import { decisionBrief, decisionNotice, isReviewEvent, waitingRefreshDelay } from "/review/governance.js"
 
 const byId = (id) => document.getElementById(id)
 const tabs = [...document.querySelectorAll("[data-view]")]
@@ -55,6 +55,8 @@ const openChecks = new Map()
 let eventLogOpen = false
 let openFiles = new Map()
 let reviewedRunId
+/** Decisions seen arriving from the CLI or TUI, by run, so the notice stays put. */
+const decisionNotices = new Map()
 const chat = createChat({ navigate, setTitle })
 const sections = {
   project: { title: "Projects", summary: "Repositories opened with DAX.", endpoint: "projects", icon: "folder" },
@@ -634,6 +636,30 @@ function reviewLink(text, view, label) {
   return link
 }
 
+/** Shown after the CLI or TUI decided while this page was open. */
+function renderDecisionNotice(section, decided) {
+  section.dataset.level = "decided"
+  section.dataset.status = decided.status
+  const head = node("div", undefined, "gov-brief-head")
+  const title = node("h3", "Decision recorded", "gov-brief-title")
+  title.id = "gov-brief-title"
+  head.append(title)
+  if (decided.decidedAt) head.append(when(decided.decidedAt))
+  section.append(head, node("p", decided.text, "gov-decided"))
+  const next = nextPendingRun()
+  if (next && next.runId !== selectedRun?.runId) {
+    const button = node("button", undefined, "button primary")
+    button.type = "button"
+    button.dataset.focusKey = "brief:next-review"
+    button.append(node("span", "Open the next review"))
+    button.setAttribute("aria-label", `Open the next review: ${next.title || next.runId}`)
+    button.addEventListener("click", () => navigate(new URLSearchParams({ run: next.runId }).toString()))
+    const actions = node("div", undefined, "gov-actions")
+    actions.append(button)
+    section.append(actions)
+  } else section.append(node("p", "No other runs are waiting for review.", "gov-note"))
+}
+
 /**
  * The decision brief, scaled to risk. Warnings come first and cannot be
  * dismissed; there is no pop-up. The browser never approves or denies.
@@ -647,8 +673,13 @@ function renderDecisionBrief(run) {
     byId("run-state").after(section)
   }
   const brief = decisionBrief(run)
-  section.hidden = !brief
+  const decided = brief ? undefined : decisionNotices.get(run.runId)
+  section.hidden = !brief && !decided
   section.replaceChildren()
+  if (decided) {
+    renderDecisionNotice(section, decided)
+    return
+  }
   if (!brief) return
   section.dataset.level = brief.level
   const head = node("div", undefined, "gov-brief-head")
@@ -915,13 +946,19 @@ function renderSafeguards(safeguards) {
 function renderRun(run) {
   const runChanged = selectedRun?.runId !== run.runId
   const previousStatus = runChanged ? undefined : selectedRun?.status
+  const decided = runChanged ? undefined : decisionNotice(selectedRun, run)
+  if (decided) {
+    decisionNotices.set(run.runId, decided)
+    toast(decided.text)
+    announce(decided.text)
+  }
   selectedRun = run
   if (runChanged) {
     // Each run opens on its most useful review tab, not the last one used.
     chosenView = undefined
     // A run the current filter hides would leave the history with no selection.
     if (runFilter !== "all" && !matchesStatusFilter(run)) setRunFilter("all")
-  } else if (previousStatus && previousStatus !== run.status) {
+  } else if (!decided && previousStatus && previousStatus !== run.status) {
     const message = {
       waiting_approval: "Ready for your review",
       failed: "Run failed",
@@ -1891,8 +1928,71 @@ async function load({ background = false } = {}) {
   } finally {
     request.finish()
     if (!requests.busy) delete button.dataset.busy
+    connectReviewStream()
+    scheduleRefresh()
   }
 }
+
+/* ---------- Live decisions ---------- */
+
+let refreshTimer
+let waitingSince
+let reviewStream
+let streamTimer
+
+/**
+ * Active runs are checked every 5 seconds. A run waiting on an operator is
+ * checked every 5 seconds at first, backing off to every 30 seconds, because a
+ * CLI decision happens in another process and sends no stream event. Nothing
+ * is checked while the tab is hidden.
+ */
+function scheduleRefresh() {
+  globalThis.clearTimeout(refreshTimer)
+  if (document.hidden) return
+  const run = conversation.dataset.mode === "run" ? selectedRun : undefined
+  let delay
+  if (activeStatuses.has(run?.status)) delay = 5_000
+  else if (run?.approvals?.some((approval) => approval.status === "pending")) {
+    if (waitingSince?.runId !== run.runId) waitingSince = { runId: run.runId, at: Date.now() }
+    delay = waitingRefreshDelay(Date.now() - waitingSince.at)
+  } else return
+  refreshTimer = globalThis.setTimeout(() => {
+    if (palette.open) scheduleRefresh()
+    else load({ background: true })
+  }, delay)
+}
+
+/** Decisions made through this DAX server (for example an attached TUI) arrive at once. */
+function connectReviewStream() {
+  if (document.hidden || typeof globalThis.EventSource !== "function") return
+  const target = new URL(reviewProjectUrl("/review/events"), location.href).href
+  if (reviewStream?.url === target) return
+  reviewStream?.close()
+  reviewStream = new globalThis.EventSource(target)
+  reviewStream.addEventListener("message", ({ data }) => {
+    let event
+    try {
+      event = JSON.parse(data)
+    } catch {
+      return
+    }
+    if (!isReviewEvent(event)) return
+    globalThis.clearTimeout(streamTimer)
+    streamTimer = globalThis.setTimeout(() => load({ background: true }), 250)
+  })
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    globalThis.clearTimeout(refreshTimer)
+    globalThis.clearTimeout(streamTimer)
+    reviewStream?.close()
+    reviewStream = undefined
+    return
+  }
+  // Back on the tab: check once now, which also reconnects and reschedules.
+  load({ background: true })
+})
 
 /** Re-renders the history only when its content changed, so focus and scroll stay put. */
 function syncQueue() {
@@ -2884,11 +2984,6 @@ document.addEventListener("keydown", (event) => {
     runToggle.focus()
   }
 })
-
-setInterval(() => {
-  if (document.hidden || palette.open) return
-  if (activeStatuses.has(selectedRun?.status)) load({ background: true })
-}, 5_000)
 
 try {
   if (globalThis.localStorage.getItem("dax-diff-wrap") === "1") setWrap(true)
