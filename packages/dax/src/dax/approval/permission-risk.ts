@@ -2,10 +2,10 @@
  * Shared risk classification for permission requests.
  *
  * This module is the single source of truth for how DAX labels a pending
- * permission request as normal / privacy-sensitive / critical.  Both the
- * inline PermissionPrompt (permission.tsx) and the RAO right-pane
- * (rao-pane.tsx) import from here so that the rules cannot silently drift
- * between the two surfaces.
+ * permission request as normal / privacy-sensitive / critical.  The TUI's
+ * inline PermissionPrompt (permission.tsx), its RAO right-pane (rao-pane.tsx)
+ * and the web workspace's runtime approvals read-out all import from here so
+ * that the rules cannot silently drift between surfaces.
  *
  * Upgrade checklist when adding new checks:
  *  1. Add the rule here.
@@ -16,7 +16,7 @@
 
 import type { PermissionRequest } from "@dax-ai/sdk/v2"
 import type { PolicyProfile } from "@/dax/approval"
-import { analyzePackageInstallCommand, analyzePythonInstallCommand } from "./environment"
+import { analyzePackageInstallCommand, analyzePythonInstallCommand } from "@/dax/environment"
 
 export type PermissionRiskLevel = "normal" | "privacy" | "critical"
 

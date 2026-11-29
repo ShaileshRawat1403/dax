@@ -14,7 +14,7 @@ import path from "path"
 import { LANGUAGE_EXTENSIONS } from "@/lsp/language"
 import { Global } from "@/global"
 import { useTextareaKeybindings } from "../../component/textarea-keybindings"
-import { classifyPermissionRisk, type PermissionRiskLevel } from "../../util/permission-risk"
+import { classifyPermissionRisk, type PermissionRiskLevel } from "@/dax/approval/permission-risk"
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers

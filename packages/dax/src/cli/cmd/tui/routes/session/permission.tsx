@@ -18,7 +18,7 @@ import { useDialog } from "../../ui/dialog"
 import { useKV } from "../../context/kv"
 import { parsePolicyProfile, type PolicyProfile } from "@/dax/approval"
 import { DAX_SETTING } from "@/dax/settings"
-import { classifyPermissionRisk, type PermissionRiskLevel } from "../../util/permission-risk"
+import { classifyPermissionRisk, type PermissionRiskLevel } from "@/dax/approval/permission-risk"
 
 const PortalBox = Portal as unknown as Component<{ children: JSX.Element }>
 
