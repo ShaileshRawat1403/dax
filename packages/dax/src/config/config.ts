@@ -349,12 +349,12 @@ export namespace Config {
     // adding a plugin to an already-trusted repo asks again.
     const trustRoot = ProjectTrust.root(Instance.worktree, Instance.directory)
     if (ProjectTrust.isEmpty(executable)) {
-      ProjectTrust.setWithheld(ProjectTrust.empty, trustRoot)
+      ProjectTrust.setWithheld(ProjectTrust.empty)
       approvedProjectTools = []
       approvedProjectPlugins = []
     } else {
       if (await ProjectTrust.isTrusted(trustRoot, executable)) {
-        ProjectTrust.setWithheld(ProjectTrust.empty, trustRoot)
+        ProjectTrust.setWithheld(ProjectTrust.empty)
         approvedProjectTools = executable.tools
         approvedProjectPlugins = executable.pluginFiles
         for (const dir of executable.install) {
@@ -369,7 +369,7 @@ export namespace Config {
         const withheldPlugins = new Set(executable.plugins)
         result.plugin = (result.plugin ?? []).filter((entry) => !withheldPlugins.has(entry))
         for (const name of executable.mcp) delete result.mcp?.[name]
-        ProjectTrust.setWithheld(executable, trustRoot)
+        ProjectTrust.setWithheld(executable)
         log.warn("withheld untrusted project configuration", {
           worktree: trustRoot,
           plugins: executable.plugins.length,
