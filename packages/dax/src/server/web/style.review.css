@@ -3376,10 +3376,12 @@ button.tray-chip[aria-expanded="true"] {
   margin-top: 2px;
   color: var(--gov-warn);
 }
-.gov-brief[data-level="blocked"] .gov-warnings li:first-child {
+.gov-brief[data-level="blocked"] > .gov-warnings li:first-child,
+.gov-brief-item[data-level="blocked"] .gov-warnings li:first-child {
   background: var(--bad-soft);
 }
-.gov-brief[data-level="blocked"] .gov-warnings li:first-child .icon {
+.gov-brief[data-level="blocked"] > .gov-warnings li:first-child .icon,
+.gov-brief-item[data-level="blocked"] .gov-warnings li:first-child .icon {
   color: var(--bad);
 }
 .gov-headline {
@@ -3917,4 +3919,13 @@ button.tray-chip[aria-expanded="true"] {
 .gov-brief-id {
   color: var(--text-3);
   font: 12px var(--mono);
+}
+.gov-brief-item .command {
+  background: var(--surface);
+}
+.gov-brief-head {
+  flex-wrap: wrap;
+}
+.gov-risk {
+  white-space: nowrap;
 }
