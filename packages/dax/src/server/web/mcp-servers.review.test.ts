@@ -9,6 +9,7 @@ import * as Secrets from "@/secrets/secrets-loader"
 import { SessionStatus } from "@/session/status"
 import { setLaunchDirectory } from "../directory-boundary"
 import { Server } from "../server"
+import { configureTransport } from "../transport-security"
 
 // Web management of project MCP servers, through the real server stack:
 // transport checks, basic auth, the server-wide write guard and the routes.
@@ -24,6 +25,9 @@ const auth = `Basic ${btoa("dax:" + password)}`
 const base = "http://localhost:4096/review/extensions"
 
 beforeAll(async () => {
+  // Transport settings are process-wide. Simulate another test file leaving a
+  // different port configured; each test below sets its own.
+  configureTransport({ hostname: "127.0.0.1", ports: [1] })
   root = await realpath(await mkdtemp(path.join(tmpdir(), "dax-web-mcp-")))
   previousHome = process.env.DAX_TEST_HOME
   process.env.DAX_TEST_HOME = root
@@ -59,6 +63,7 @@ afterAll(async () => {
 })
 
 beforeEach(async () => {
+  configureTransport({ hostname: "127.0.0.1", ports: [4096] })
   await rm(path.join(directory, "dax.json"), { force: true })
   await writeFile(
     path.join(root, ".config", "dax", "dax.json"),
@@ -178,7 +183,7 @@ describe("add, edit and remove", () => {
     const { servers, manage } = await inventory()
     expect(manage).toMatchObject({ available: true, file: "dax.json" })
     expect(servers).toContainEqual(
-      expect.objectContaining({ name: "docs", scope: "project", editable: true, url: "https://mcp.example.com/mcp" }),
+      expect.objectContaining({ name: "docs", scope: "project", editable: true, host: "https://mcp.example.com" }),
     )
   })
 
@@ -189,7 +194,8 @@ describe("add, edit and remove", () => {
       scope: "inherited",
       editable: false,
       type: "remote",
-      url: "https://global.example.com/mcp",
+      host: "https://global.example.com",
+      urlPathHidden: true,
       enabled: true,
       status: "disabled",
     })
@@ -314,7 +320,13 @@ describe("local servers", () => {
     await writeFile(projectFile(), JSON.stringify({ mcp: { files: { type: "local", command: ["echo", "hi"] } } }))
     const { servers } = await inventory()
     expect(servers).toContainEqual(
-      expect.objectContaining({ name: "files", status: "needs_trust", needsTrust: true, command: ["echo", "hi"] }),
+      expect.objectContaining({
+        name: "files",
+        status: "needs_trust",
+        needsTrust: true,
+        program: "echo",
+        argumentCount: 1,
+      }),
     )
   })
 })
@@ -370,5 +382,31 @@ describe("secrets", () => {
       Authorization: "Bearer live-secret-token",
       "X-Key": "{env:DOCS_KEY}",
     })
+  })
+})
+
+describe("saved URLs and arguments", () => {
+  test("never reach the browser, in the listing or the confirmation", async () => {
+    await writeFile(
+      projectFile(),
+      JSON.stringify({
+        mcp: {
+          docs: { type: "remote", url: "https://mcp.example.com/k3y-in-path/sse" },
+          files: { type: "local", command: ["npx", "--token", "tok-in-arg"] },
+        },
+      }),
+    )
+    const listing = await (await get()).text()
+    expect(listing).not.toContain("k3y-in-path")
+    expect(listing).not.toContain("tok-in-arg")
+    const prompt = await post({
+      action: "edit",
+      name: "files",
+      version: await currentVersion(),
+      server: { type: "local", command: "npx", keepArgs: true },
+    })
+    const body = await prompt.text()
+    expect(JSON.parse(body)).toMatchObject({ status: "confirm", command: ["npx"], keptArguments: 2 })
+    expect(body).not.toContain("tok-in-arg")
   })
 })

@@ -20,6 +20,7 @@ import {
 } from "@/state/events/event-transitions"
 import { Storage } from "@/storage/storage"
 import { setLaunchDirectory } from "../directory-boundary"
+import { configureTransport } from "../transport-security"
 import { Server } from "../server"
 
 const patch = [
@@ -143,6 +144,8 @@ test("web review reads a project's durable worker review and serves the browser 
     await writeFile(path.join(other, ".env"), "DAX_TEST_SWITCH_ENV_PROBE=workspace-only\n")
     let otherChatId: string | undefined
     await setLaunchDirectory(directory)
+    // Transport settings are process-wide; do not depend on what an earlier test left.
+    configureTransport({ hostname: "127.0.0.1", ports: [4096] })
     const app = Server.App()
     const read = (route: string) => app.request(`http://localhost:4096${route}`)
     const page = await read("/review")
