@@ -135,7 +135,7 @@ function renderQueue() {
       const meta = node("span", undefined, "run-sub")
       const dot = node("span", undefined, "status-dot")
       dot.setAttribute("aria-hidden", "true")
-      meta.append(dot, node("span", statusLabel(item.status)), when(item.updatedAt))
+      meta.append(dot, node("span", statusLabel(item.status), "status-label"), when(item.updatedAt))
       link.append(name, meta)
       group.append(link)
     }
@@ -143,6 +143,51 @@ function renderQueue() {
   }
   if (filter && nav.childElementCount === 0) nav.append(node("p", "No matching runs.", "queue-empty"))
   markCurrent()
+  const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
+  byId("next-review").hidden = pending.length === 0
+  byId("review-count").textContent = pending.length ? String(pending.length) : ""
+  renderHome()
+}
+
+/** Cards beside the start screen for runs that need attention. */
+function renderHome() {
+  const cards = byId("home-cards")
+  cards.replaceChildren()
+  const sections = [
+    ["Waiting for review", queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []],
+    ["In progress", queueGroups.find(([title]) => title === "In progress")?.[1] ?? []],
+  ]
+  for (const [title, items] of sections) {
+    if (!items.length) continue
+    const section = node("section", undefined, "home-section")
+    section.append(node("h3", title))
+    const grid = node("div", undefined, "home-grid")
+    for (const item of items.slice(0, 6)) {
+      const card = node("a", undefined, "home-card")
+      card.href = "/review?" + new URLSearchParams({ run: item.runId })
+      card.dataset.runId = item.runId
+      card.dataset.focusKey = `home:${item.runId}`
+      card.dataset.tone = statusTone(item.status)
+      const dot = node("span", undefined, "status-dot")
+      dot.setAttribute("aria-hidden", "true")
+      const text = node("span")
+      const meta = node("span", undefined, "home-card-meta")
+      meta.append(`${statusLabel(item.status)} · `, when(item.updatedAt))
+      text.append(node("span", item.title || item.runId, "home-card-title"), meta)
+      card.append(dot, text)
+      grid.append(card)
+    }
+    section.append(grid)
+    cards.append(section)
+  }
+  syncHome()
+}
+
+function syncHome() {
+  const show = conversation.dataset.mode === "new" && byId("home-cards").childElementCount > 0
+  byId("home-panel").hidden = !show
+  if (show) workspace.dataset.home = "visible"
+  else delete workspace.dataset.home
 }
 
 /** The highlighted run follows the requested route immediately, before its data arrives. */
@@ -439,7 +484,8 @@ function renderRunState(run) {
       const view = run.status === "failed" && checkSummary(run.verification).failed ? "checks" : "changes"
       chosenView = view
       showView(view)
-      if (!wideScreen.matches) focusPane("review")
+      if (wideScreen.matches) setReviewPanel({ hidden: false })
+      else focusPane("review")
       tabs.find((tab) => tab.dataset.view === view)?.focus()
     })
     actions.append(open)
@@ -494,7 +540,7 @@ function renderActivity(run) {
 }
 
 function syncTitleToggle() {
-  const title = byId("intent")
+  const title = byId("task-message")
   const toggle = byId("intent-toggle")
   if (title.dataset.expanded === "true") return
   toggle.hidden = title.scrollHeight <= title.clientHeight + 2
@@ -505,13 +551,15 @@ function setMode(mode) {
   byId("starter").hidden = mode !== "new"
   byId("review").hidden = mode !== "run"
   byId("notice").hidden = mode !== "notice"
+  syncHome()
 }
 
 function renderRun(run) {
   const runChanged = selectedRun?.runId !== run.runId
   selectedRun = run
   setMode("run")
-  const title = byId("intent")
+  byId("intent").textContent = run.intent || "Worker run"
+  const title = byId("task-message")
   title.textContent = run.intent || "Worker run"
   if (runChanged) {
     title.dataset.expanded = "false"
@@ -694,13 +742,11 @@ async function loadProject() {
   syncComposer()
   const name = project?.repository?.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
   const crumb = byId("project-name")
-  crumb.textContent = name
+  crumb.textContent = name || "DAX"
   crumb.title = project?.repository ?? ""
-  crumb.hidden = !name
   const starterProject = byId("starter-project")
-  starterProject.textContent = name
-  starterProject.title = project?.repository ?? ""
-  starterProject.hidden = !name
+  starterProject.textContent = name || "This project"
+  starterProject.parentElement.title = project?.repository ?? "Repository"
 }
 
 /* ---------- Composer and task dialog ---------- */
@@ -915,7 +961,79 @@ function syncRail() {
 runToggle.addEventListener("click", () => {
   const open = workspace.dataset.rail !== "open"
   setRail(open)
-  if (open && narrowScreen.matches) byId("run-filter").focus()
+  if (open && narrowScreen.matches) byId("new-task").focus()
+})
+
+function setSearch(open, { focus = false } = {}) {
+  const filter = byId("run-filter")
+  if (!open && filter.value) {
+    filter.value = ""
+    renderQueue()
+  }
+  byId("search-row").hidden = !open
+  byId("search-toggle").setAttribute("aria-expanded", String(open))
+  if (open && focus) {
+    filter.focus()
+    filter.select()
+  }
+  if (!open && document.activeElement === document.body) byId("search-toggle").focus()
+}
+
+function openSearch() {
+  setRail(true)
+  setSearch(true, { focus: true })
+}
+
+byId("search-toggle").addEventListener("click", () => {
+  const open = byId("search-row").hidden
+  setSearch(open, { focus: open })
+  if (!open) byId("search-toggle").focus()
+})
+byId("rail-search").addEventListener("click", openSearch)
+byId("rail-new").addEventListener("click", () => navigate("new", { focusComposer: true }))
+byId("next-review").addEventListener("click", () => {
+  const next = queueGroups.find(([title]) => title === "Needs review")?.[1]?.[0]
+  if (next) navigate(new URLSearchParams({ run: next.runId }).toString())
+})
+byId("nav-back").addEventListener("click", () => history.back())
+byId("nav-forward").addEventListener("click", () => history.forward())
+byId("home-cards").addEventListener("click", (event) => {
+  const card = event.target.closest("a.home-card")
+  if (!card || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  navigate(new URLSearchParams({ run: card.dataset.runId }).toString())
+})
+
+/** Desktop review panel: hide it, or widen it over the task pane. */
+function setReviewPanel({
+  hidden = workspace.dataset.reviewHidden !== undefined,
+  wide = workspace.dataset.reviewWide !== undefined,
+} = {}) {
+  if (hidden) workspace.dataset.reviewHidden = ""
+  else delete workspace.dataset.reviewHidden
+  if (wide && !hidden) workspace.dataset.reviewWide = ""
+  else delete workspace.dataset.reviewWide
+  const toggle = byId("review-toggle")
+  toggle.setAttribute("aria-expanded", String(!hidden))
+  toggle.setAttribute("aria-label", hidden ? "Show review panel" : "Hide review panel")
+  toggle.title = toggle.getAttribute("aria-label")
+  const widen = byId("review-wide")
+  widen.setAttribute("aria-pressed", String(wide && !hidden))
+  widen.setAttribute("aria-label", wide && !hidden ? "Restore task pane" : "Widen review panel")
+  widen.title = widen.getAttribute("aria-label")
+}
+
+byId("review-toggle").addEventListener("click", () => {
+  const hide = workspace.dataset.reviewHidden === undefined
+  setReviewPanel({ hidden: hide, wide: false })
+  if (!hide) tabs.find((tab) => tab.getAttribute("aria-pressed") === "true")?.focus()
+})
+byId("review-close").addEventListener("click", () => {
+  setReviewPanel({ hidden: true, wide: false })
+  byId("review-toggle").focus()
+})
+byId("review-wide").addEventListener("click", () => {
+  setReviewPanel({ hidden: false, wide: workspace.dataset.reviewWide === undefined })
 })
 byId("rail-scrim").addEventListener("click", () => {
   // Pressing the scrim moves focus to the page body before this runs.
@@ -930,7 +1048,7 @@ byId("copy-run-id").addEventListener("click", (event) => {
   copyText(button.dataset.runId, button, "Copied")
 })
 byId("intent-toggle").addEventListener("click", () => {
-  const title = byId("intent")
+  const title = byId("task-message")
   const expanded = title.dataset.expanded !== "true"
   title.dataset.expanded = String(expanded)
   const toggle = byId("intent-toggle")
@@ -1020,7 +1138,6 @@ divider.addEventListener("keydown", (event) => {
 /* ---------- Theme ---------- */
 
 const themeButton = byId("theme")
-const preferredTheme = globalThis.matchMedia("(prefers-color-scheme: dark)")
 const themeKey = "dax-workspace-theme"
 let theme = null
 try {
@@ -1030,7 +1147,8 @@ try {
 }
 
 function renderTheme() {
-  const dark = theme === null ? preferredTheme.matches : theme === "dark"
+  // Dark is the default; a stored choice of light is honoured.
+  const dark = theme !== "light"
   document.documentElement.dataset.theme = dark ? "dark" : "light"
   const label = dark ? "Switch to light theme" : "Switch to dark theme"
   themeButton.setAttribute("aria-label", label)
@@ -1046,7 +1164,6 @@ themeButton.addEventListener("click", () => {
     // The change still applies for the current page.
   }
 })
-preferredTheme.addEventListener("change", renderTheme)
 renderTheme()
 
 /* ---------- Keyboard ---------- */
@@ -1055,9 +1172,13 @@ document.addEventListener("keydown", (event) => {
   if (taskDialog.open) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault()
-    setRail(true)
-    byId("run-filter").focus()
-    byId("run-filter").select()
+    openSearch()
+    return
+  }
+  if (event.key === "Escape" && document.activeElement === byId("run-filter") && !narrowScreen.matches) {
+    event.preventDefault()
+    setSearch(false)
+    byId("search-toggle").focus()
     return
   }
   if (event.key === "Escape" && narrowScreen.matches && workspace.dataset.rail === "open") {

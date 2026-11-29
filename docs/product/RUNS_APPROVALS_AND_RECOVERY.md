@@ -129,7 +129,7 @@ graph TB
 
 ### Local DAX workspace
 
-Run `dax web` from a Git project to see its worker runs and pending reviews. At desktop widths, the workspace shows run history, the selected task, and its review side by side; drag the divider or focus it and use the arrow keys to resize the review panel. In a narrow window, such as a 520-pixel side panel, use the history button to open runs and **Task** or **Review** to switch views. Press Ctrl+K (⌘K on macOS) to search runs.
+Run `dax web` from a Git project to see its worker runs and pending reviews. The workspace opens in a dark theme; use the theme button to switch to light. At desktop widths, it shows run history, the selected task, and its review side by side. Drag the divider, or focus it and use the arrow keys, to resize the review panel, and use the panel buttons to widen or hide it. **Next review** opens the first run in the review queue, and the start screen lists runs that need attention. In a narrow window, such as a 520-pixel side panel, use the history button to open runs and **Task** or **Review** to switch views. Press Ctrl+K (⌘K on macOS) to search runs.
 
 Each run opens with a status summary and a short list of milestones: task created, worker, checks, review, and outcome. Expand **All events** for the full timestamped log. The review panel shows changed files with line counts, the saved patch, check output, and the approval request. The browser cannot approve or deny a patch: copy the `dax approvals` command it shows and decide in the DAX CLI.
 
