@@ -1977,6 +1977,12 @@ function renderGovernance() {
   )
   body.append(launch)
 
+  const runtime = projectCard("Runtime tool approvals", "shield")
+  runtime.id = "gov-runtime"
+  runtime.append(node("p", "Loading…", "hint"))
+  body.append(runtime)
+  loadRuntimeApprovals()
+
   const counts = projectCard("Runs", "list")
   const stats = node("div", undefined, "project-stats")
   const groups = Object.fromEntries(queueGroups)
@@ -2045,6 +2051,87 @@ function renderGovernance() {
   recovery.append(node("p", "Inspect interrupted runs and discover pending approvals from the CLI.", "hint"))
   for (const command of ["dax recover", "dax approvals"]) recovery.append(commandBlock(command))
   body.append(recovery)
+}
+
+/* ---------- Runtime tool approvals ---------- */
+
+let runtimeRequest
+
+/** Pending tool calls from the TUI, with risk and where to decide. Read only. */
+async function loadRuntimeApprovals() {
+  runtimeRequest?.abort()
+  const controller = new AbortController()
+  runtimeRequest = controller
+  let data
+  let reason
+  try {
+    data = await read("/review/runtime-approvals", controller.signal)
+  } catch (error) {
+    if (error?.name === "AbortError") return
+    reason = error.message
+  }
+  if (controller.signal.aborted) return
+  setRuntimeCount(data?.items.length ?? 0)
+  const card = byId("gov-runtime")
+  if (card) renderRuntimeApprovals(card, data, reason)
+}
+
+function setRuntimeCount(count) {
+  const link = document.querySelector('.nav-row[data-section="governance"]')
+  if (!link) return
+  let badge = link.querySelector(".gov-nav-count")
+  if (!count) {
+    badge?.remove()
+    link.removeAttribute("aria-description")
+    return
+  }
+  if (!badge) {
+    badge = node("span", undefined, "gov-nav-count")
+    badge.setAttribute("aria-hidden", "true")
+    link.append(badge)
+  }
+  badge.textContent = String(count)
+  link.setAttribute("aria-description", `${plural(count, "runtime tool approval")} waiting in the TUI`)
+}
+
+function renderRuntimeApprovals(card, data, reason) {
+  card.replaceChildren(card.firstElementChild)
+  if (!data) {
+    card.append(node("p", reason || "Runtime approvals could not be loaded.", "hint"))
+    return
+  }
+  card.append(
+    node("p", "Tool calls waiting for an operator. The browser shows them; decide in the TUI or the CLI.", "hint"),
+  )
+  if (!data.items.length) {
+    card.append(node("p", "No tool calls are waiting for approval.", "empty-state"))
+    return
+  }
+  const list = node("ul", undefined, "gov-runtime-list")
+  for (const item of data.items) {
+    const entry = node("li", undefined, "gov-runtime-item")
+    entry.dataset.risk = item.risk.level
+    const head = node("div", undefined, "gov-runtime-head")
+    const risk = node("span", item.risk.label, "gov-risk")
+    risk.dataset.risk = { normal: "low", privacy: "high", critical: "critical" }[item.risk.level]
+    head.append(node("strong", item.action), risk)
+    entry.append(head)
+    const meta = node("p", item.title || item.runId, "hint")
+    meta.append(" · ", when(new Date(item.createdAt).toISOString()))
+    entry.append(meta)
+    if (item.detail) entry.append(node("code", item.detail, "gov-runtime-detail"))
+    if (item.risk.reason) entry.append(node("p", item.risk.reason))
+    if (item.risk.suggestion) entry.append(node("p", item.risk.suggestion, "hint"))
+    entry.append(node("p", item.decide.tui, "gov-command-label"))
+    if (item.decide.approve) {
+      const group = node("div", undefined, "gov-command")
+      group.append(node("p", "Or decide in the CLI", "gov-command-label"), commandBlock(item.decide.approve, "runtime"))
+      group.append(commandBlock(item.decide.deny, "runtime"))
+      entry.append(group)
+    }
+    list.append(entry)
+  }
+  card.append(list)
 }
 
 function showStarter() {
@@ -2317,6 +2404,7 @@ async function loadProject() {
   if (route.section === "governance" && conversation.dataset.mode === "project") renderGovernance()
   if (selectedRun && conversation.dataset.mode === "run")
     preservingPlace(() => renderSafeguardStrip(selectedRun.safeguards))
+  if (project?.canStartRuns) loadRuntimeApprovals()
 }
 
 /* ---------- Composer: start a governed task in place ---------- */

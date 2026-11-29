@@ -3816,3 +3816,46 @@ button.tray-chip[aria-expanded="true"] {
   margin-top: 2px;
   color: var(--gov-warn);
 }
+
+/* ---------- Governance: runtime tool approvals ---------- */
+.gov-runtime-list {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.gov-runtime-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--sunken);
+  overflow-wrap: anywhere;
+}
+.gov-runtime-item[data-risk="privacy"] {
+  box-shadow: inset 3px 0 0 var(--gov-warn);
+}
+.gov-runtime-item[data-risk="critical"] {
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.gov-runtime-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gov-runtime-detail {
+  color: var(--text-2);
+  font: 12px var(--mono);
+}
+.gov-nav-count {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+  font-size: 12px;
+  text-align: center;
+}

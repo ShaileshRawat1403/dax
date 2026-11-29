@@ -20,6 +20,7 @@ import { WebChatRoutes } from "./chat.review"
 import { WebExtensionRoutes } from "./extensions.review"
 import { presentInspector, redactAllForBrowser } from "./inspector.review"
 import { presentPreflight, tuiPolicyProfile } from "./preflight.review"
+import { runtimeApprovals } from "./runtime-approvals.review"
 import { compile } from "@/execution/compiler"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
@@ -150,6 +151,13 @@ export function WebReviewRoutes() {
       })
     })
     .route("/extensions", WebExtensionRoutes())
+    .get("/runtime-approvals", async (c) => {
+      // Pending tool calls can name local files and commands, so like the
+      // extension inventory they are shown only to an authenticated operator.
+      if (!(await getSecrets()).serverPassword)
+        return c.json({ error: "Runtime approvals are shown when the local server is authenticated." }, 403)
+      return c.json(await runtimeApprovals())
+    })
     .get("/account", async (c) => {
       const { serverPassword, serverUsername } = await getSecrets()
       return c.json({
