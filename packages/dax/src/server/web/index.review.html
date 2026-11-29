@@ -155,8 +155,8 @@
             <svg class="icon" aria-hidden="true"><use href="#i-inbox" /></svg
             ><span id="rail-queue-badge" class="rail-badge" hidden></span>
           </button>
-          <button id="rail-project" class="icon-button rail-item" type="button" aria-label="Project" title="Project">
-            <svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>
+          <button id="rail-project" class="icon-button rail-item" type="button" aria-label="Projects" title="Projects">
+            <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>
           </button>
         </nav>
         <button
@@ -236,6 +236,20 @@
             ><span id="review-count" class="badge"></span>
           </button>
         </div>
+        <nav class="workspace-sections" aria-label="Workspace sections">
+          <a class="nav-row" data-section="project" href="/review?section=project"
+            ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Projects</a
+          >
+          <a class="nav-row" data-section="plugins" href="/review?section=plugins"
+            ><svg class="icon" aria-hidden="true"><use href="#i-command" /></svg>Plugins</a
+          >
+          <a class="nav-row" data-section="governance" href="/review?section=governance"
+            ><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg>Governance</a
+          >
+          <a class="nav-row" data-section="account" href="/review?section=account"
+            ><svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>Account</a
+          >
+        </nav>
         <div id="run-filters" class="filters" role="group" aria-label="Filter runs" hidden>
           <button type="button" data-filter="all" aria-pressed="true">All</button>
           <button type="button" data-filter="attention" aria-pressed="false">Needs review</button>
@@ -314,7 +328,11 @@
                 <div id="home-cards" class="home-cards"></div>
               </section>
               <section id="project-page" class="project-page" aria-labelledby="project-title" hidden>
-                <h2 id="project-title">Project</h2>
+                <header class="section-heading">
+                  <h2 id="project-title" tabindex="-1">Projects</h2>
+                  <p id="section-summary" class="hint"></p>
+                </header>
+                <p id="section-status" role="status" class="hint" hidden></p>
                 <div id="project-body"></div>
               </section>
               <article id="review" aria-labelledby="intent" hidden>

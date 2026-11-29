@@ -6,6 +6,9 @@ import { compileWithRunId } from "@/execution/compiler"
 import { ContractGuardian } from "@/execution/contract-guardian"
 import { Instance } from "@/project/instance"
 import { Provider } from "@/provider/provider"
+import { MCP } from "@/mcp"
+import { Plugin } from "@/plugin"
+import { Skill } from "@/skill/skill"
 import { Session } from "@/session"
 import * as Secrets from "@/secrets/secrets-loader"
 import { RunGateway } from "../run-gateway"
@@ -128,6 +131,12 @@ test("web review reads a project's durable worker review and serves the browser 
       message: "Verification changed a tracked file.",
     }
     const failedRunId = await seedWorkerRun(directory, failure)
+    const otherId = await Instance.provide({
+      directory: other,
+      async fn() {
+        return Instance.project.id
+      },
+    })
     await setLaunchDirectory(directory)
     const app = Server.App()
     const read = (route: string) => app.request(`http://localhost:4096${route}`)
@@ -214,6 +223,9 @@ test("web review reads a project's durable worker review and serves the browser 
       expect(await (await chatRequest("")).json()).toEqual([])
       expect((await chatRequest("", { method: "POST" }, false)).status).toBe(403)
       expect(await (await read("/review/project")).json()).toMatchObject({ canChat: false, canStartRuns: false })
+      expect(await (await read("/review/account")).json()).toEqual({ access: "read-only", operator: null })
+      expect((await read("/review/extensions")).status).toBe(403)
+      expect((await (await read("/review/projects")).json()).projects).toHaveLength(1)
 
       const sendTask = (body: object, authorized = false) =>
         app.request("http://localhost:4096/review/runs", {
@@ -233,6 +245,40 @@ test("web review reads a project's durable worker review and serves the browser 
       }
       expect((await sendTask(task)).status).toBe(403)
       secret.mockResolvedValue({ serverPassword: "fixture-password" } as never)
+      const readOperator = (route: string) =>
+        app.request(`http://localhost:4096/review/${route}`, {
+          headers: { authorization: `Basic ${btoa("dax:fixture-password")}` },
+        })
+      expect((await read("/review/account")).status).toBe(401)
+      expect(await (await readOperator("account")).json()).toEqual({ access: "authenticated", operator: "dax" })
+      expect((await (await readOperator("projects")).json()).projects).toContainEqual(
+        expect.objectContaining({ id: otherId, repository: other, git: true }),
+      )
+      const plugins = spyOn(Plugin, "toolsFromSources").mockResolvedValue([
+        { hooks: {}, origin: ["configured", "file:///private/config/my-plugin.js"] },
+      ])
+      const mcp = spyOn(MCP, "status").mockResolvedValue({
+        fixture: { status: "failed", error: "private connector details" },
+      })
+      const skills = spyOn(Skill, "all").mockResolvedValue([
+        {
+          name: "fixture",
+          description: "Review a patch",
+          location: "/private/config/SKILL.md",
+          content: "Private instructions",
+        },
+      ])
+      try {
+        expect(await (await readOperator("extensions")).json()).toEqual({
+          plugins: [{ name: "my-plugin.js", kind: "Configured" }],
+          servers: [{ name: "fixture", status: "failed" }],
+          skills: [{ name: "fixture", description: "Review a patch" }],
+        })
+      } finally {
+        skills.mockRestore()
+        mcp.mockRestore()
+        plugins.mockRestore()
+      }
       expect((await chatRequest("", { method: "POST" }, false)).status).toBe(401)
       expect((await chatRequest("", { method: "POST", headers: { origin: "http://127.0.0.1:4096" } })).status).toBe(403)
       const created = await chatRequest("", { method: "POST" })

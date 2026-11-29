@@ -1,6 +1,10 @@
 import { Hono } from "hono"
 import { z } from "zod"
 import { Instance } from "@/project/instance"
+import { Project } from "@/project/project"
+import { Plugin } from "@/plugin"
+import { MCP } from "@/mcp"
+import { Skill } from "@/skill/skill"
 import { getSecrets } from "@/secrets/secrets-loader"
 import { ExternalWorkerId } from "@/worker/worker-adapter"
 import { buildGovernedWorkerRunRequest } from "../worker-launch-request"
@@ -54,6 +58,46 @@ export function WebReviewRoutes() {
     .get("/model.js", (c) => c.body(embeddedText(model), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .get("/chat.js", (c) => c.body(embeddedText(chat), 200, { "Content-Type": "text/javascript; charset=utf-8" }))
     .route("/chats", WebChatRoutes())
+    .get("/projects", async (c) => {
+      const current = Instance.project
+      const projects = (await getSecrets()).serverPassword ? await Project.list() : []
+      return c.json({
+        current: current.id,
+        projects: [current, ...projects.filter((project) => project.id !== current.id && project.id !== "global")].map(
+          ({ id, name, worktree, vcs, time }) => ({
+            id,
+            name,
+            repository: worktree,
+            git: vcs === "git",
+            updated: time.updated,
+          }),
+        ),
+      })
+    })
+    .get("/extensions", async (c) => {
+      if (!(await getSecrets()).serverPassword) return c.json({ error: "Plugin inventory requires local access." }, 403)
+      const [sources, servers, skills] = await Promise.all([Plugin.toolsFromSources(), MCP.status(), Skill.all()])
+      const plugins = new Map<string, { name: string; kind: string }>()
+      for (const { origin } of sources) {
+        const [kind, specifier] = origin
+        if (!specifier) continue
+        const name = specifier.startsWith("file:") ? new URL(specifier).pathname.split("/").at(-1) : specifier
+        if (!name || !/^[a-z0-9@/_.+-]+$/i.test(name)) continue
+        plugins.set(specifier, { name, kind: kind === "internal" ? "Built in" : "Configured" })
+      }
+      return c.json({
+        plugins: [...plugins.values()],
+        servers: Object.entries(servers).map(([name, { status }]) => ({ name, status })),
+        skills: skills.map(({ name, description }) => ({ name, description })),
+      })
+    })
+    .get("/account", async (c) => {
+      const { serverPassword, serverUsername } = await getSecrets()
+      return c.json({
+        access: serverPassword ? "authenticated" : "read-only",
+        operator: serverPassword ? (serverUsername ?? "dax") : null,
+      })
+    })
     .get("/project", async (c) => {
       const canWrite = Boolean((await getSecrets()).serverPassword)
       return c.json({

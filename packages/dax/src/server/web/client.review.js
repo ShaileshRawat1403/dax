@@ -33,7 +33,6 @@ const conversation = byId("task-pane")
 const requests = createLatest()
 const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator.platform || globalThis.navigator.userAgent)
 
-let route = readRoute()
 let downloadUrl
 let project
 let projectLoaded = false
@@ -55,12 +54,34 @@ let eventLogOpen = false
 let openFiles = new Map()
 let reviewedRunId
 const chat = createChat({ navigate, setTitle })
+const sections = {
+  project: { title: "Projects", summary: "Repositories opened with DAX.", endpoint: "projects", icon: "folder" },
+  plugins: {
+    title: "Plugins",
+    summary: "Loaded extensions, MCP connections, and available skills.",
+    endpoint: "extensions",
+    icon: "command",
+  },
+  governance: {
+    title: "Governance",
+    summary: "Review work, inspect safeguards, and recover interrupted runs.",
+    icon: "shield",
+  },
+  account: {
+    title: "Account",
+    summary: "Local access, chat model, and appearance.",
+    endpoint: "account",
+    icon: "info",
+  },
+}
+let route = readRoute()
 
 function readRoute() {
   const params = new URLSearchParams(location.search)
   const run = params.get("run") || undefined
   const fresh = params.has("new")
-  const section = params.get("section") === "project" ? "project" : undefined
+  const requestedSection = params.get("section")
+  const section = Object.hasOwn(sections, requestedSection) ? requestedSection : undefined
   const chatId = params.get("chat") || undefined
   return { run, fresh, section, chatId, chatScreen: !run && !fresh && !section && !params.has("runs") }
 }
@@ -127,7 +148,11 @@ function announce(message) {
 async function read(path, signal) {
   const response = await fetch(path, { headers: { Accept: "application/json" }, cache: "no-store", signal })
   if (response.status === 404) throw new Error("Run not found in this project.")
-  if (!response.ok) throw new Error(`DAX could not load this data (HTTP ${response.status}).`)
+  if (!response.ok) {
+    const error = new Error(`DAX could not load this data (HTTP ${response.status}).`)
+    error.status = response.status
+    throw error
+  }
   return response.json()
 }
 
@@ -230,14 +255,20 @@ function syncRailCurrent() {
   const current =
     route.chatScreen || route.fresh
       ? "rail-new"
-      : route.section === "project"
-        ? "rail-project"
+      : route.section
+        ? route.section === "project"
+          ? "rail-project"
+          : undefined
         : runFilter === "attention"
           ? "rail-queue"
           : "rail-runs"
   for (const id of ["rail-new", "rail-runs", "rail-queue", "rail-project"]) {
     if (id === current) byId(id).setAttribute("aria-current", "page")
     else byId(id).removeAttribute("aria-current")
+  }
+  for (const link of document.querySelectorAll(".workspace-sections a")) {
+    if (link.dataset.section === route.section) link.setAttribute("aria-current", "page")
+    else link.removeAttribute("aria-current")
   }
 }
 
@@ -709,7 +740,7 @@ function setMode(mode) {
   byId("chat-head").hidden = mode !== "chat"
   byId("chat-thread").hidden = mode !== "chat"
   byId("chat-dock").hidden = mode !== "chat"
-  byId("task-dock").hidden = mode === "chat"
+  byId("task-dock").hidden = mode === "chat" || mode === "project"
   if (mode !== "chat") {
     chat.close()
     chat.markCurrent()
@@ -830,13 +861,19 @@ function showNotice(message) {
   byId("notice").textContent = message
 }
 
-function showProject() {
+function showSection(section) {
   selectedRun = undefined
   lastRunSnapshot = undefined
   setReviewVisible(false)
   setMode("project")
-  setTitle("Project · DAX")
-  renderProject()
+  const info = sections[section]
+  setTitle(info.title + " · DAX")
+  byId("project-title").textContent = info.title
+  byId("section-summary").textContent = info.summary
+  byId("section-status").hidden = !info.endpoint
+  byId("section-status").textContent = info.endpoint ? "Loading…" : ""
+  byId("project-body").replaceChildren()
+  if (!info.endpoint) renderGovernance()
 }
 
 const shortcuts = [
@@ -858,11 +895,95 @@ function projectCard(title, iconName) {
   return card
 }
 
-function renderProject() {
+function renderProjects({ current, projects }) {
+  const body = byId("project-body")
+  for (const item of projects.sort(
+    (a, b) => Number(b.id === current) - Number(a.id === current) || b.updated - a.updated,
+  )) {
+    const card = projectCard(
+      item.name || item.repository.split(/[\\/]/).filter(Boolean).at(-1) || "Local workspace",
+      "folder",
+    )
+    const active = item.id === current
+    card.append(
+      badge(active ? "passed" : "skipped", active ? "Current workspace" : "Previously opened"),
+      node("p", item.repository, "project-path"),
+      node(
+        "p",
+        active
+          ? item.git
+            ? "Git repository"
+            : "Local directory"
+          : "Open DAX from this directory to use this project.",
+        "hint",
+      ),
+    )
+    const action = node("button", undefined, "button")
+    action.type = "button"
+    action.append(node("span", active ? "Open workspace" : "Copy path"))
+    action.addEventListener("click", () => (active ? navigate("") : copyText(item.repository, action)))
+    card.append(action)
+    body.append(card)
+  }
+}
+
+function renderPlugins(data) {
+  const body = byId("project-body")
+  const groups = [
+    ["Loaded plugins", "command", data.plugins.map(({ name, kind }) => [name, kind]), "No plugins loaded."],
+    [
+      "MCP connections",
+      "terminal",
+      data.servers.map(({ name, status }) => [name, status.replaceAll("_", " ")]),
+      "No MCP servers configured.",
+    ],
+    ["Skills", "list", data.skills.map(({ name, description }) => [name, description]), "No skills available."],
+  ]
+  for (const [title, symbol, entries, empty] of groups) {
+    const card = projectCard(title, symbol)
+    if (!entries.length) card.append(node("p", empty, "hint"))
+    else {
+      const list = node("ul", undefined, "inventory-list")
+      for (const [name, detail] of entries) {
+        const row = node("li")
+        row.append(node("strong", name), node("span", detail, "hint"))
+        list.append(row)
+      }
+      card.append(list)
+    }
+    body.append(card)
+  }
+}
+
+function renderAccount({ access, operator, model }) {
+  const body = byId("project-body")
+  const local = projectCard("Local server access", "shield")
+  local.append(
+    badge(
+      access === "authenticated" ? "passed" : "skipped",
+      access === "authenticated" ? "Authenticated" : "Read-only",
+    ),
+    node(
+      "p",
+      operator ? `Operator: ${operator}` : "Set DAX_SERVER_PASSWORD on the server to enable chat and task launch.",
+      "hint",
+    ),
+  )
+  const provider = projectCard("Chat model", "command")
+  provider.append(
+    node("p", model?.name || (access === "read-only" ? "Available with local access." : "No chat model available.")),
+  )
+  const appearance = projectCard("Appearance", "sun")
+  const toggle = node("button", "Switch color theme", "button")
+  toggle.type = "button"
+  toggle.addEventListener("click", () => byId("theme").click())
+  appearance.append(toggle)
+  body.append(local, provider, appearance)
+}
+
+function renderGovernance() {
   const body = byId("project-body")
   body.replaceChildren()
-  const name = project?.repository?.split(/[\\/]/).filter(Boolean).at(-1) ?? "This project"
-  byId("project-title").textContent = name
 
   const repo = projectCard("Repository", "folder")
   repo.append(node("p", project?.repository ?? "Unknown", "project-path"))
@@ -931,7 +1052,7 @@ function renderProject() {
     remove.append(icon("close"))
     remove.addEventListener("click", () => {
       writeRecent(recent.filter((_, position) => position !== index))
-      renderProject()
+      renderGovernance()
       toast("Removed")
     })
     row.append(text, use, remove)
@@ -944,6 +1065,11 @@ function renderProject() {
   for (const [key, label] of shortcuts) list.append(node("dt", key), node("dd", label))
   keys.append(list)
   body.append(keys)
+
+  const recovery = projectCard("Recovery and approvals", "terminal")
+  recovery.append(node("p", "Inspect interrupted runs and discover pending approvals from the CLI.", "hint"))
+  for (const command of ["dax recover", "dax approvals"]) recovery.append(commandBlock(command))
+  body.append(recovery)
 }
 
 function showStarter() {
@@ -978,6 +1104,7 @@ async function load({ background = false } = {}) {
   const queueStatus = byId("queue-status")
   button.dataset.busy = "true"
   if (wanted.chatScreen) showChat()
+  else if (wanted.section) showSection(wanted.section)
   else if (conversation.dataset.mode === "chat") showNotice("Loading workspace…")
   try {
     let selected = wanted.run
@@ -1012,9 +1139,37 @@ async function load({ background = false } = {}) {
       syncQueue()
       return
     }
-    if (wanted.section === "project") {
+    if (wanted.section) {
       syncQueue()
-      showProject()
+      const section = wanted.section
+      const { endpoint } = sections[section]
+      if (!endpoint) {
+        renderGovernance()
+        return
+      }
+      const status = byId("section-status")
+      try {
+        const data = await read("/review/" + endpoint, request.signal)
+        if (!request.isCurrent()) return
+        if (section === "account" && data.access === "authenticated") {
+          try {
+            data.model = (await read("/review/chats/model", request.signal)).model
+          } catch {
+            data.model = null
+          }
+          if (!request.isCurrent()) return
+        }
+        if (section === "project") renderProjects(data)
+        if (section === "plugins") renderPlugins(data)
+        if (section === "account") renderAccount(data)
+        status.hidden = true
+      } catch (error) {
+        if (request.isCurrent())
+          status.textContent =
+            section === "plugins" && error.status === 403
+              ? "Plugin inventory is available when the local server is authenticated."
+              : error.message
+      }
       return
     }
     if (!selected) {
@@ -1112,7 +1267,7 @@ async function loadProject() {
     }
     renderHome()
   }
-  if (conversation.dataset.mode === "project") renderProject()
+  if (route.section === "governance" && conversation.dataset.mode === "project") renderGovernance()
 }
 
 /* ---------- Composer: start a governed task in place ---------- */
@@ -1521,6 +1676,14 @@ byId("rail-runs").addEventListener("click", () => {
 })
 byId("rail-queue").addEventListener("click", openQueue)
 byId("rail-project").addEventListener("click", () => navigate("section=project"))
+for (const link of document.querySelectorAll(".workspace-sections a")) {
+  link.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    navigate("section=" + link.dataset.section)
+    byId("project-title").focus()
+  })
+}
 for (const button of document.querySelectorAll("[data-filter]")) {
   button.addEventListener("click", () => setRunFilter(button.dataset.filter))
 }
@@ -1779,12 +1942,12 @@ function paletteCommands() {
       icon: "list",
       run: () => byId("rail-runs").click(),
     },
-    {
-      label: "Open project page",
-      keywords: "repository settings info saved paths",
-      icon: "info",
-      run: () => navigate("section=project"),
-    },
+    ...Object.entries(sections).map(([section, info]) => ({
+      label: "Open " + info.title,
+      keywords: info.summary,
+      icon: info.icon,
+      run: () => navigate("section=" + section),
+    })),
     {
       label: dark ? "Switch to light theme" : "Switch to dark theme",
       keywords: "theme appearance mode",

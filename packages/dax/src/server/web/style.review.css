@@ -2401,18 +2401,47 @@ button.tray-chip[aria-expanded="true"] {
 }
 
 /* ---------- Project page ---------- */
+.workspace-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin: 12px 12px 4px;
+  padding: 8px 0;
+  border-block: 1px solid var(--line);
+}
+.workspace-sections .nav-row {
+  gap: 7px;
+  height: 32px;
+  padding-inline: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.workspace-sections .icon {
+  flex: 0 0 14px;
+  height: 14px;
+}
+.workspace-sections [aria-current="page"] {
+  color: var(--text);
+  background: var(--hover);
+}
 .conversation[data-mode="project"] .composer-dock {
   display: none;
 }
+.section-heading {
+  margin-block: 8px 22px;
+}
 .project-page h2 {
-  margin: 8px 0 18px;
-  font-size: 26px;
+  margin: 0 0 5px;
+  font-size: clamp(26px, 4vw, 34px);
   font-weight: 500;
   letter-spacing: -0.015em;
 }
 #project-body {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  align-items: start;
   gap: 12px;
 }
 .project-card {
@@ -2438,6 +2467,27 @@ button.tray-chip[aria-expanded="true"] {
 }
 .project-card .pill {
   justify-self: start;
+}
+.project-card > .button {
+  justify-self: start;
+}
+.inventory-list {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.inventory-list li {
+  display: grid;
+  gap: 2px;
+  padding-block: 9px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.inventory-list strong {
+  font-size: 13px;
+  font-weight: 500;
 }
 .project-stats {
   display: grid;
