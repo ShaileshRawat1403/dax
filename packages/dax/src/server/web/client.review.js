@@ -2424,6 +2424,148 @@ function syncComposer() {
       ? `Add ${new Intl.ListFormat("en").format(required)} to start.`
       : "Enter to start"
   }
+  schedulePreflight()
+}
+
+/* ---------- Composer preflight ---------- */
+
+let preflightTimer
+let preflightRequest
+let preflightKey
+let preflightOpen = false
+
+function preflightPanel() {
+  let panel = byId("gov-preflight")
+  if (!panel) {
+    panel = node("details", undefined, "gov-preflight")
+    panel.id = "gov-preflight"
+    panel.addEventListener("toggle", () => {
+      preflightOpen = panel.open
+    })
+    byId("quick-task").after(panel)
+  }
+  return panel
+}
+
+function schedulePreflight() {
+  globalThis.clearTimeout(preflightTimer)
+  preflightTimer = globalThis.setTimeout(runPreflight, 500)
+}
+
+/** Fills the preflight panel. Keeps its open state and the reader's place. */
+function renderPreflight(summary, build, { busy = false, tone } = {}) {
+  const panel = preflightPanel()
+  panel.open = preflightOpen
+  panel.setAttribute("aria-busy", String(busy))
+  if (tone) panel.dataset.tone = tone
+  else delete panel.dataset.tone
+  const head = node("summary")
+  head.append(node("span", "Preflight", "gov-preflight-title"), node("span", summary, "gov-preflight-summary"))
+  const body = node("div", undefined, "gov-preflight-body")
+  build?.(body)
+  panel.replaceChildren(head, body)
+}
+
+async function runPreflight() {
+  if (conversation.dataset.mode !== "new" || !projectLoaded) return
+  const blocker = launchBlocker()
+  if (blocker) {
+    preflightKey = undefined
+    renderPreflight("Not available", (body) =>
+      body.append(
+        node(
+          "p",
+          project?.canStartRuns === false
+            ? "Preflight runs when the local server is authenticated, like starting a task."
+            : blocker,
+          "gov-note",
+        ),
+      ),
+    )
+    return
+  }
+  if (missingForLaunch().length) {
+    preflightKey = undefined
+    renderPreflight("Add a task, paths and checks", (body) =>
+      body.append(node("p", "The preflight shows the plan, likely writes and approvals before you start.", "gov-note")),
+    )
+    return
+  }
+  const workerId = quickWorker.value
+  const model = workerId === "antigravity" ? modelOptions?.find((option) => option.id === quickModel.value) : undefined
+  const request = {
+    task: quickIntent.value,
+    workerId,
+    writeScope: scope.paths,
+    verification: scope.checks,
+    ...(model ? { modelId: model.id, modelName: model.name } : {}),
+  }
+  const key = JSON.stringify(request)
+  if (key === preflightKey) return
+  preflightKey = key
+  preflightRequest?.abort()
+  const controller = new AbortController()
+  preflightRequest = controller
+  renderPreflight("Checking…", undefined, { busy: true })
+  try {
+    const data = await read("/review/runs/preflight", controller.signal, request)
+    if (controller.signal.aborted) return
+    preservingPlace(() => renderPreflightResult(data))
+  } catch (error) {
+    if (error?.name === "AbortError") return
+    renderPreflight(
+      "Needs attention",
+      (body) => {
+        const item = node("p", undefined, "gov-preflight-problem")
+        item.append(icon("info"), node("span", error.message))
+        body.append(item)
+      },
+      { tone: "warn" },
+    )
+  }
+}
+
+function renderPreflightResult(data) {
+  const policy = data.policy
+  const risk = `${policy.risk[0].toUpperCase()}${policy.risk.slice(1)} risk`
+  const summary = `${risk} · ${policy.effective} · ${plural(data.plan.length, "step")}`
+  renderPreflight(
+    summary,
+    (body) => {
+      const block = (title, items, ordered = false) => {
+        if (!items.length) return
+        const group = node("section", undefined, "gov-preflight-group")
+        group.append(node("h3", title))
+        const list = node(ordered ? "ol" : "ul")
+        for (const item of items) list.append(node("li", item))
+        group.append(list)
+        body.append(group)
+      }
+      block(
+        "Execution plan",
+        data.plan.map((step) => `${step.title}: ${step.description}`),
+        true,
+      )
+      block("Likely writes", data.likelyWrites)
+      block("Approval forecast", data.approvalForecast)
+      block("Validation commands", data.validation)
+      block("Success criteria", data.successCriteria)
+      const group = node("section", undefined, "gov-preflight-group")
+      group.append(node("h3", "Policy profile"))
+      const facts = node("dl", undefined, "gov-inspector-facts")
+      const fact = (label, value) => facts.append(node("dt", label), node("dd", value))
+      fact("Effective policy", policy.effective)
+      if (policy.tuiDefault) fact("TUI default", policy.tuiDefault)
+      fact("Execution", policy.executionMode)
+      fact("Risk", risk)
+      fact("Time limit", formatDuration(policy.timeoutMs))
+      fact("Worker network", policy.network)
+      group.append(facts)
+      body.append(group)
+      if (data.warnings?.length) block("Notes", data.warnings)
+    },
+    { tone: policy.risk === "critical" || policy.risk === "high" ? "warn" : undefined },
+  )
 }
 
 function growComposer() {

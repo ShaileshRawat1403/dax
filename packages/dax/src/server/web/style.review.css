@@ -3742,3 +3742,77 @@ button.tray-chip[aria-expanded="true"] {
 .review-bar:has([data-view="inspector"]) .tabs button {
   padding: 0 11px;
 }
+
+/* ---------- Governance: composer preflight ---------- */
+.gov-preflight {
+  margin-top: 8px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.gov-preflight[data-tone="warn"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gov-warn) 35%, transparent);
+}
+.gov-preflight > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  list-style: none;
+}
+.gov-preflight > summary::-webkit-details-marker {
+  display: none;
+}
+.gov-preflight > summary::before {
+  content: "›" / "";
+  color: var(--text-3);
+}
+.gov-preflight[open] > summary::before {
+  transform: rotate(90deg);
+}
+.gov-preflight-title {
+  font-weight: 600;
+}
+.gov-preflight-summary {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.gov-preflight[aria-busy="true"] .gov-preflight-summary {
+  color: var(--text-3);
+}
+.gov-preflight-body {
+  display: grid;
+  gap: 12px;
+  max-height: min(48vh, 420px);
+  padding: 0 14px 14px;
+  overflow-y: auto;
+}
+.gov-preflight-group {
+  display: grid;
+  gap: 4px;
+}
+.gov-preflight-group h3 {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.gov-preflight-group ul,
+.gov-preflight-group ol {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+.gov-preflight-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.gov-preflight-problem .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--gov-warn);
+}

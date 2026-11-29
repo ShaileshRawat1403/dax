@@ -19,6 +19,8 @@ import { streamInstanceEvents } from "../instance-events"
 import { WebChatRoutes } from "./chat.review"
 import { WebExtensionRoutes } from "./extensions.review"
 import { presentInspector, redactAllForBrowser } from "./inspector.review"
+import { presentPreflight, tuiPolicyProfile } from "./preflight.review"
+import { compile } from "@/execution/compiler"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
 // @ts-expect-error TypeScript reads these ES modules' exports; Bun's text loader supplies the default string.
@@ -187,6 +189,26 @@ export function WebReviewRoutes() {
       if (run.workflowClass !== "worker_run")
         return c.json({ error: "DAX did not start a worker run.", runId: run.runId }, 409)
       return c.json({ runId: run.runId })
+    })
+    .post("/runs/preflight", async (c) => {
+      // Same guards and validation as starting a task, then the same contract
+      // compile, but nothing is created.
+      const origin = c.req.header("origin")
+      if (origin && origin !== new URL(c.req.url).origin) return c.json({ error: "Use the DAX workspace origin." }, 403)
+      if (c.req.header("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+        return c.json({ error: "Send the task as JSON." }, 415)
+      }
+      if (Instance.project.vcs !== "git") return c.json({ error: "Open DAX in a Git repository to start a task." }, 400)
+      const parsed = launchInput.safeParse(await c.req.json().catch(() => null))
+      if (!parsed.success) return c.json({ error: "Enter a task, write scope, and verification commands." }, 400)
+      let request
+      try {
+        request = buildGovernedWorkerRunRequest({ ...parsed.data, repoPath: Instance.worktree })
+      } catch (error) {
+        return c.json({ error: error instanceof Error ? error.message : "DAX could not validate this task." }, 400)
+      }
+      const compiled = compile({ request })
+      return c.json(presentPreflight(request, compiled, await tuiPolicyProfile()))
     })
     .get("/runs", async (c) => c.json(await RunGateway.getOverview(50, "worker_run", Instance.containsPath)))
     .get("/runs/:id", async (c) => {
