@@ -302,3 +302,33 @@ test("a failed or denied run shows where it stopped", () => {
   })
   expect(phaseStates(denied)).toMatchObject({ verifying: "failed", complete: "skipped" })
 })
+
+test("a task draft from chat is read with the server's limits and malformed drafts are dropped", () => {
+  expect(governance.taskDraftKey).toBe("dax:task-draft")
+  expect(
+    governance.parseTaskDraft(
+      JSON.stringify({
+        task: "  Add a retry test  ",
+        paths: ["src/**", " src/** ", "", 42, "x".repeat(600)],
+        checks: ["bun test"],
+        chatId: "ses_chat_webchat",
+      }),
+    ),
+  ).toEqual({ task: "Add a retry test", paths: ["src/**"], checks: ["bun test"], chatId: "ses_chat_webchat" })
+  expect(governance.parseTaskDraft(JSON.stringify({ task: "x", chatId: "../../evil" }))?.chatId).toBeUndefined()
+  expect(governance.parseTaskDraft(JSON.stringify({ task: "x".repeat(30_000) }))?.task.length).toBe(20_000)
+  expect(
+    governance.parseTaskDraft(JSON.stringify({ paths: Array.from({ length: 150 }, (_, i) => `p${i}`) }))?.paths,
+  ).toHaveLength(100)
+  for (const raw of [
+    null,
+    undefined,
+    "",
+    "not json",
+    "[]",
+    "null",
+    JSON.stringify({ task: "  " }),
+    JSON.stringify({ task: 7 }),
+  ])
+    expect(governance.parseTaskDraft(raw as string)).toBeUndefined()
+})

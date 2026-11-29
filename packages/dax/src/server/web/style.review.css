@@ -3859,3 +3859,25 @@ button.tray-chip[aria-expanded="true"] {
   font-size: 12px;
   text-align: center;
 }
+
+/* ---------- Governance: task draft from chat ---------- */
+.gov-draft-note {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.gov-draft-note .icon {
+  margin-top: 2px;
+  color: var(--accent-text);
+}
+.gov-draft-note .gov-link {
+  grid-column: 2;
+  justify-self: start;
+}

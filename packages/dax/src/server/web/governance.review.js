@@ -324,3 +324,41 @@ export function runPhases(run) {
     phases: phaseNames.map((name) => ({ name, label: phaseLabels[name], state: state[name] })),
   }
 }
+
+/* ---------- Task draft from chat ---------- */
+
+export const taskDraftKey = "dax:task-draft"
+
+function cleanList(value, maxItems, maxLength) {
+  if (!Array.isArray(value)) return []
+  return [
+    ...new Set(
+      value
+        .filter((item) => typeof item === "string")
+        .map((item) => item.trim())
+        .filter((item) => item && item.length <= maxLength),
+    ),
+  ].slice(0, maxItems)
+}
+
+/**
+ * Reads a task draft that chat left in session storage:
+ * { task, paths, checks, chatId }. Anything malformed is dropped; limits
+ * match what the server accepts for a task.
+ */
+export function parseTaskDraft(raw) {
+  if (typeof raw !== "string" || !raw || raw.length > 200_000) return undefined
+  let value
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return undefined
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  const task = typeof value.task === "string" ? value.task.trim().slice(0, 20_000) : ""
+  const paths = cleanList(value.paths, 100, 512)
+  const checks = cleanList(value.checks, 20, 512)
+  if (!task && !paths.length && !checks.length) return undefined
+  const chatId = typeof value.chatId === "string" && safeId.test(value.chatId) ? value.chatId : undefined
+  return { task, paths, checks, chatId }
+}

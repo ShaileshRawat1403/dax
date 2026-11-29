@@ -30,8 +30,10 @@ import {
   decisionBrief,
   decisionNotice,
   isReviewEvent,
+  parseTaskDraft,
   runPhases,
   safeguardItems,
+  taskDraftKey,
   waitingRefreshDelay,
 } from "/review/governance.js"
 
@@ -2140,6 +2142,47 @@ function showStarter() {
   setReviewVisible(false)
   setMode("new")
   setTitle("New task · DAX")
+  applyTaskDraft()
+}
+
+/**
+ * Chat can hand a task to the composer through session storage. The draft is
+ * read once, cleared whatever it held, and only prefills: nothing starts until
+ * the operator presses Start run.
+ */
+function applyTaskDraft() {
+  let raw
+  try {
+    raw = globalThis.sessionStorage.getItem(taskDraftKey)
+    if (raw !== null) globalThis.sessionStorage.removeItem(taskDraftKey)
+  } catch {
+    return
+  }
+  const draft = parseTaskDraft(raw)
+  if (!draft) return
+  if (draft.task) quickIntent.value = draft.task
+  if (draft.paths.length) scope.paths = draft.paths
+  if (draft.checks.length) scope.checks = draft.checks
+  growComposer()
+  syncComposer()
+  showTaskDraftNote(draft)
+  if (!quickIntent.disabled) quickIntent.focus()
+  announce("Task draft from chat added to the composer. Review it, then start the run.")
+}
+
+function showTaskDraftNote(draft) {
+  byId("gov-draft-note")?.remove()
+  const note = node("p", undefined, "gov-draft-note")
+  note.id = "gov-draft-note"
+  note.setAttribute("role", "status")
+  note.append(icon("info"), node("span", "Draft from your chat. Check the task, paths and checks, then start the run."))
+  if (draft.chatId) {
+    const back = node("button", "Back to chat", "gov-link")
+    back.type = "button"
+    back.addEventListener("click", () => navigate(new URLSearchParams({ chat: draft.chatId }).toString()))
+    note.append(back)
+  }
+  byId("quick-task").before(note)
 }
 
 function showChat() {
@@ -2842,6 +2885,7 @@ async function launchTask() {
     const result = await response.json().catch(() => null)
     if (!response.ok) throw new Error(result?.error || `DAX could not start the task (HTTP ${response.status}).`)
     writeRecent(addRecentScope(readRecent(), scope))
+    byId("gov-draft-note")?.remove()
     quickIntent.value = ""
     growComposer()
     toast("Task started")
