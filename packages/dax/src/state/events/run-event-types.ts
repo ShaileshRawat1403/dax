@@ -679,8 +679,12 @@ const AssistantMessageRecordedPayloadSchema = z.discriminatedUnion("phase", [
  * storage reads and the TypeScript payload union: adding a type requires
  * declaring what its persisted evidence actually contains.
  */
+// Each variant is strict at the top level on purpose. The envelope schemas join
+// these variants with a strict envelope through .and(). Since zod 4.6 an
+// intersection rejects an unknown top-level field only when both sides are
+// strict, so a loose variant here would let undeclared envelope fields through.
 const RunEventVariants = [
-  z.object({
+  z.strictObject({
     type: z.literal("contract_compiled"),
     payload: closed({
       contractId: z.string(),
@@ -690,24 +694,24 @@ const RunEventVariants = [
       grantReviewIntent: z.literal("reviewed_grants").optional(),
     }),
   }),
-  z.object({ type: z.literal("execution_queued"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("workflow_started"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("tool_invocation_recorded"), payload: ToolInvocationRecordedPayloadSchema }),
-  z.object({ type: z.literal("authorization_recorded"), payload: AuthorizationRecordedPayloadSchema }),
-  z.object({
+  z.strictObject({ type: z.literal("execution_queued"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("workflow_started"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("tool_invocation_recorded"), payload: ToolInvocationRecordedPayloadSchema }),
+  z.strictObject({ type: z.literal("authorization_recorded"), payload: AuthorizationRecordedPayloadSchema }),
+  z.strictObject({
     type: z.literal("capability_resolution_recorded"),
     payload: CapabilityResolutionRecordedPayloadSchema,
   }),
-  z.object({ type: z.literal("grant_review_published"), payload: GrantReviewPublishedPayloadSchema }),
-  z.object({ type: z.literal("grant_review_activated"), payload: GrantReviewActivatedPayloadSchema }),
-  z.object({
+  z.strictObject({ type: z.literal("grant_review_published"), payload: GrantReviewPublishedPayloadSchema }),
+  z.strictObject({ type: z.literal("grant_review_activated"), payload: GrantReviewActivatedPayloadSchema }),
+  z.strictObject({
     type: z.literal("grant_ask_remembered"),
     payload: closed({ approvalId: z.string().min(1), subject: GrantAskSubjectSchema }),
   }),
-  z.object({ type: z.literal("delegation_recorded"), payload: DelegationRecordedPayloadSchema }),
-  z.object({ type: z.literal("assistant_recording_started"), payload: AssistantRecordingStartedPayloadSchema }),
-  z.object({ type: z.literal("assistant_message_recorded"), payload: AssistantMessageRecordedPayloadSchema }),
-  z.object({
+  z.strictObject({ type: z.literal("delegation_recorded"), payload: DelegationRecordedPayloadSchema }),
+  z.strictObject({ type: z.literal("assistant_recording_started"), payload: AssistantRecordingStartedPayloadSchema }),
+  z.strictObject({ type: z.literal("assistant_message_recorded"), payload: AssistantMessageRecordedPayloadSchema }),
+  z.strictObject({
     type: z.literal("compaction_recording_started"),
     payload: closed({
       scope: z.literal("session_compaction_replacement_v1"),
@@ -718,7 +722,7 @@ const RunEventVariants = [
       sourceSessionId: z.string().min(1).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("compaction_attempt_bound"),
     payload: closed({
       scope: z.literal("session_compaction_replacement_v1"),
@@ -729,7 +733,7 @@ const RunEventVariants = [
       prefix: CompactionPrefixSchema,
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("compaction_attempt_closed"),
     payload: closed({
       scope: z.literal("session_compaction_replacement_v1"),
@@ -740,7 +744,7 @@ const RunEventVariants = [
       reason: z.enum(["failed", "cancelled", "finish_not_stop", "empty_summary"]),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("compaction_replacement_recorded"),
     payload: closed({
       scope: z.literal("session_compaction_replacement_v1"),
@@ -757,7 +761,7 @@ const RunEventVariants = [
       summaryDigest: Sha256DigestSchema,
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("prompt_recording_started"),
     payload: closed({
       sessionId: z.string().min(1),
@@ -776,7 +780,7 @@ const RunEventVariants = [
       }
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("prompt_contribution_recorded"),
     payload: closed({
       scope: PromptProducerScopeSchema,
@@ -788,7 +792,7 @@ const RunEventVariants = [
       commitment: PromptCommitmentSchema,
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("context_recording_started"),
     payload: closed({
       sessionId: z.string().min(1),
@@ -807,7 +811,7 @@ const RunEventVariants = [
       }
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("context_contribution_recorded"),
     payload: closed({
       scope: z.literal("session_processor_context_v1"),
@@ -820,8 +824,8 @@ const RunEventVariants = [
       partition: ProviderInputPartitionSchema,
     }),
   }),
-  z.object({ type: z.literal("tool_result_recorded"), payload: ToolResultRecordedPayloadSchema }),
-  z.object({
+  z.strictObject({ type: z.literal("tool_result_recorded"), payload: ToolResultRecordedPayloadSchema }),
+  z.strictObject({
     type: z.literal("approval_requested"),
     payload: closed({
       approvalId: z.string().min(1),
@@ -840,7 +844,7 @@ const RunEventVariants = [
       expiresAt: z.string().datetime().optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("approval_resolved"),
     payload: closed({
       approvalId: z.string().min(1),
@@ -851,7 +855,7 @@ const RunEventVariants = [
       supersededByApprovalId: z.string().min(1).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("step_added"),
     payload: closed({
       stepId: z.string(),
@@ -859,24 +863,24 @@ const RunEventVariants = [
       stepType: z.enum(["proposed", "executed", "approved", "rejected"]),
     }),
   }),
-  z.object({ type: z.literal("step_started"), payload: closed({ stepId: z.string() }) }),
-  z.object({
+  z.strictObject({ type: z.literal("step_started"), payload: closed({ stepId: z.string() }) }),
+  z.strictObject({
     type: z.literal("step_completed"),
     payload: closed({ stepId: z.string(), outputs: z.array(z.string()) }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("step_failed"),
     payload: closed({ stepId: z.string(), error: closed({ code: z.string(), message: z.string() }) }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("artifact_created"),
     payload: closed({ artifactId: z.string(), artifactType: z.string() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("draft_created"),
     payload: closed({ draftId: z.string(), type: z.string(), content: z.string(), targetPath: z.string().optional() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("trust_updated"),
     payload: closed({
       trust: z
@@ -889,22 +893,22 @@ const RunEventVariants = [
         .nullable(),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("run_failed"),
     payload: closed({ error: closed({ code: z.string(), message: z.string(), retryable: z.boolean() }) }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("run_completed"),
     payload: closed({ completionProof: CompletionProofSchema.optional() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("workflow_completed"),
     payload: closed({ completionProof: CompletionProofSchema.optional() }),
   }),
-  z.object({ type: z.literal("approval_denied"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("approval_required"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("approval_resumed"), payload: z.object({}).strict() }),
-  z.object({
+  z.strictObject({ type: z.literal("approval_denied"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("approval_required"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("approval_resumed"), payload: z.object({}).strict() }),
+  z.strictObject({
     type: z.literal("provider_pressure_updated"),
     payload: closed({
       lane: z.string().optional(),
@@ -913,7 +917,7 @@ const RunEventVariants = [
       queueLength: z.number(),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("contract_refined"),
     payload: closed({
       writeScope: z.array(z.string()),
@@ -922,7 +926,7 @@ const RunEventVariants = [
       provenance: z.record(z.string(), z.string()),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("worker_sandbox_recorded"),
     payload: closed({
       provider: z.string(),
@@ -935,35 +939,35 @@ const RunEventVariants = [
       egressAllowHosts: z.array(z.string()).optional(),
     }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("worker_egress_denied"),
     payload: closed({ providerId: z.string(), hosts: z.array(z.string()) }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("mutation_recorded"),
     payload: MutationRecordedPayloadSchema,
   }),
-  z.object({ type: z.literal("execution_started"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("plan_quality_gate"), payload: closed({ reason: z.string().optional() }) }),
-  z.object({ type: z.literal("signoff_requested"), payload: z.object({}).strict() }),
-  z.object({ type: z.literal("signoff_received"), payload: closed({ decision: z.string().optional() }) }),
-  z.object({
+  z.strictObject({ type: z.literal("execution_started"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("plan_quality_gate"), payload: closed({ reason: z.string().optional() }) }),
+  z.strictObject({ type: z.literal("signoff_requested"), payload: z.object({}).strict() }),
+  z.strictObject({ type: z.literal("signoff_received"), payload: closed({ decision: z.string().optional() }) }),
+  z.strictObject({
     type: z.literal("workflow_signed_off"),
     payload: closed({ completionProof: CompletionProofSchema.optional() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("workflow_rejected"),
     payload: closed({ completionProof: CompletionProofSchema.optional() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("workflow_expired"),
     payload: closed({ completionProof: CompletionProofSchema.optional() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("workflow_failed"),
     payload: closed({ error: closed({ code: z.string(), message: z.string() }).optional() }),
   }),
-  z.object({
+  z.strictObject({
     type: z.literal("verification_recorded"),
     payload: closed({
       status: z.enum(["passed", "failed"]),
