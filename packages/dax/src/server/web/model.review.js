@@ -358,6 +358,7 @@ export function checkSummary(verification) {
   const passed = checks.filter((check) => check.status === "passed").length
   const failed = checks.filter((check) => check.status === "failed").length
   const total = checks.length + omitted
+  const durationMs = checks.reduce((sum, check) => sum + (Number.isFinite(check.durationMs) ? check.durationMs : 0), 0)
   let text = "No checks recorded"
   if (total) {
     text = failed
@@ -366,7 +367,14 @@ export function checkSummary(verification) {
         ? `${total === 1 ? "Check" : `All ${total} checks`} passed`
         : `${passed} of ${total} checks passed`
   }
-  return { passed, failed, total, text, tone: failed ? "bad" : total && passed === total ? "good" : "neutral" }
+  return {
+    passed,
+    failed,
+    total,
+    durationMs,
+    text,
+    tone: failed ? "bad" : total && passed === total ? "good" : "neutral",
+  }
 }
 
 function firstEvent(activity, ...types) {
@@ -378,7 +386,7 @@ function firstEvent(activity, ...types) {
  * about. Each milestone is done, current, failed, or upcoming. Upcoming steps
  * are dropped once the run has reached a terminal state.
  */
-export function milestones(run) {
+export function milestones(run, now = Date.now()) {
   const activity = run.activity ?? []
   const status = run.status
   const terminal = ["completed", "failed", "cancelled"].includes(status)
@@ -425,6 +433,13 @@ export function milestones(run) {
             : "done"
           : "current",
       at: (mutation ?? started)?.occurredAt,
+      // How long the worker ran: until its first evidence, or until now while it runs.
+      duration: started
+        ? elapsed(
+            started.occurredAt,
+            (mutation ?? verification ?? draft ?? failedEvent)?.occurredAt ?? (workerDone ? undefined : now),
+          )
+        : undefined,
     })
   }
 
@@ -435,6 +450,7 @@ export function milestones(run) {
       detail: verification ? checks.text : "",
       state: verification ? (checks.failed ? "failed" : "done") : "upcoming",
       at: verification?.occurredAt,
+      duration: verification ? checks.durationMs || undefined : undefined,
     })
   }
 
@@ -540,4 +556,106 @@ export function matchesFilter(item, filter) {
 
 export function visiblePath(path) {
   return path.replace(/[\p{Cc}\p{Cf}]/gu, (character) => `\\u{${character.codePointAt(0).toString(16).toUpperCase()}}`)
+}
+
+function elapsed(from, to) {
+  const start = parse(from)
+  const end = parse(to)
+  if (start === undefined || end === undefined || end < start) return undefined
+  return end - start
+}
+
+/** Line counts across a split patch, for the thread's change summary. */
+export function diffTotals(files) {
+  return files.reduce(
+    (totals, file) => ({
+      files: totals.files + 1,
+      added: totals.added + file.added,
+      removed: totals.removed + file.removed,
+      binary: totals.binary + (file.binary ? 1 : 0),
+    }),
+    { files: 0, added: 0, removed: 0, binary: 0 },
+  )
+}
+
+/**
+ * Starter tasks for the start screen. Each fills the composer; nothing runs
+ * until the person sends it. Every check here is a command DAX accepts.
+ */
+export const taskTemplates = [
+  {
+    id: "fix-test",
+    title: "Fix a failing test",
+    detail: "Find the cause and fix the code, keeping the test's intent.",
+    task: "Fix the failing test in ",
+    paths: ["src/**", "test/**"],
+    checks: ["bun test"],
+  },
+  {
+    id: "add-tests",
+    title: "Add tests",
+    detail: "Cover a function or edge case that has no test yet.",
+    task: "Add tests that cover ",
+    paths: ["test/**"],
+    checks: ["bun test"],
+  },
+  {
+    id: "update-docs",
+    title: "Update docs",
+    detail: "Bring a README or guide in line with the code.",
+    task: "Update the documentation for ",
+    paths: ["docs/**", "README.md"],
+    checks: ["bun run lint"],
+  },
+  {
+    id: "refactor",
+    title: "Small refactor",
+    detail: "Tidy one module and keep its behaviour the same.",
+    task: "Refactor ",
+    paths: ["src/**"],
+    checks: ["bun run typecheck", "bun test"],
+  },
+]
+
+/** Splits a multi-line field into trimmed, unique, non-empty lines. */
+export function lines(text) {
+  return [
+    ...new Set(
+      String(text ?? "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ),
+  ]
+}
+
+/**
+ * Adds a launched scope to the front of a recent list, dropping duplicates and
+ * keeping at most `max` entries.
+ */
+export function addRecentScope(list, scope, max = 6) {
+  const key = (item) => JSON.stringify([item.paths, item.checks])
+  const next = { paths: [...scope.paths], checks: [...scope.checks] }
+  return [next, ...(Array.isArray(list) ? list : []).filter((item) => key(item) !== key(next))].slice(0, max)
+}
+
+/**
+ * Ranks palette commands for a query: label prefix first, then a word that
+ * starts with the query, then any match in the label or keywords.
+ */
+export function rankCommands(query, commands) {
+  const q = String(query ?? "")
+    .trim()
+    .toLowerCase()
+  if (!q) return commands
+  const scored = []
+  for (const [index, command] of commands.entries()) {
+    const label = command.label.toLowerCase()
+    const haystack = `${label} ${(command.keywords ?? "").toLowerCase()}`
+    const words = q.split(/\s+/)
+    if (!words.every((word) => haystack.includes(word))) continue
+    const score = label.startsWith(q) ? 0 : label.split(/[^a-z0-9]+/).some((word) => word.startsWith(q)) ? 1 : 2
+    scored.push({ command, score, index })
+  }
+  return scored.sort((a, b) => a.score - b.score || a.index - b.index).map(({ command }) => command)
 }

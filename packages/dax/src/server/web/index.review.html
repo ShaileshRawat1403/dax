@@ -74,6 +74,47 @@
       <symbol id="i-chevron-down" viewBox="0 0 16 16"><path d="m4.5 6.25 3.5 3.5 3.5-3.5" /></symbol>
       <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 3.5 5.5 8l4.5 4.5" /></symbol>
       <symbol id="i-forward" viewBox="0 0 16 16"><path d="M6 3.5 10.5 8 6 12.5" /></symbol>
+      <symbol id="i-home" viewBox="0 0 16 16">
+        <path d="M2.75 7.25 8 2.75l5.25 4.5v5.5a1 1 0 0 1-1 1H9.5V10h-3v3.75H3.75a1 1 0 0 1-1-1Z" />
+      </symbol>
+      <symbol id="i-list" viewBox="0 0 16 16">
+        <path d="M5.5 4.25h7.75M5.5 8h7.75M5.5 11.75h7.75M2.75 4.25h.01M2.75 8h.01M2.75 11.75h.01" />
+      </symbol>
+      <symbol id="i-inbox" viewBox="0 0 16 16">
+        <path
+          d="M2.25 9.25 3.9 3.6a1 1 0 0 1 .96-.72h6.28a1 1 0 0 1 .96.72l1.65 5.65v3a1 1 0 0 1-1 1H3.25a1 1 0 0 1-1-1Z"
+        />
+        <path d="M2.25 9.25h3.25l1 1.75h3l1-1.75h3.25" />
+      </symbol>
+      <symbol id="i-info" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" />
+        <path d="M8 7.25v3.5M8 5.25h.01" />
+      </symbol>
+      <symbol id="i-command" viewBox="0 0 16 16">
+        <path
+          d="M6 6V4.5A1.75 1.75 0 1 0 4.25 6.25H6Zm0 0h4m-4 0v4m4-4V4.5a1.75 1.75 0 1 1 1.75 1.75H10Zm0 0v4m0 0h1.75A1.75 1.75 0 1 1 10 11.75V10Zm0 0H6m0 0v1.75A1.75 1.75 0 1 1 4.25 10H6Z"
+        />
+      </symbol>
+      <symbol id="i-keyboard" viewBox="0 0 16 16">
+        <rect x="1.75" y="3.75" width="12.5" height="8.5" rx="1.75" />
+        <path d="M4.5 6.5h.01M7 6.5h.01M9.5 6.5h.01M12 6.5h.01M5 9.5h6" />
+      </symbol>
+      <symbol id="i-path" viewBox="0 0 16 16">
+        <path d="M2.75 13.25h2.5l7-7-2.5-2.5-7 7Z" />
+        <path d="m8.5 5 2.5 2.5" />
+      </symbol>
+      <symbol id="i-check-circle" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r="5.75" />
+        <path d="m5.6 8.1 1.7 1.7 3.2-3.4" />
+      </symbol>
+      <symbol id="i-sparkle" viewBox="0 0 16 16">
+        <path d="M8 2.25 9.3 6.7 13.75 8 9.3 9.3 8 13.75 6.7 9.3 2.25 8 6.7 6.7Z" />
+      </symbol>
+      <symbol id="i-wrap" viewBox="0 0 16 16">
+        <path d="M2.75 4h10.5M2.75 8h8.75a2 2 0 0 1 0 4H8.75m1.5-1.75L8.5 12l1.75 1.75M2.75 12h3" />
+      </symbol>
+      <symbol id="i-unfold" viewBox="0 0 16 16"><path d="m5 6 3-3 3 3M5 10l3 3 3-3" /></symbol>
+      <symbol id="i-fold" viewBox="0 0 16 16"><path d="m5 3 3 3 3-3M5 13l3-3 3 3" /></symbol>
     </svg>
 
     <div id="workspace" class="workspace" data-focus="task">
@@ -92,11 +133,35 @@
         >
           <svg class="icon" aria-hidden="true"><use href="#i-sidebar" /></svg>
         </button>
-        <button id="rail-new" class="icon-button" type="button" aria-label="New task" title="New task">
-          <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg>
-        </button>
-        <button id="rail-search" class="icon-button" type="button" aria-label="Search runs" title="Search runs">
-          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+        <nav class="rail-nav" aria-label="Sections">
+          <button id="rail-new" class="icon-button rail-item" type="button" aria-label="Home: new task" title="Home">
+            <svg class="icon" aria-hidden="true"><use href="#i-home" /></svg>
+          </button>
+          <button id="rail-runs" class="icon-button rail-item" type="button" aria-label="All runs" title="All runs">
+            <svg class="icon" aria-hidden="true"><use href="#i-list" /></svg>
+          </button>
+          <button
+            id="rail-queue"
+            class="icon-button rail-item"
+            type="button"
+            aria-label="Review queue"
+            title="Review queue"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-inbox" /></svg
+            ><span id="rail-queue-badge" class="rail-badge" hidden></span>
+          </button>
+          <button id="rail-project" class="icon-button rail-item" type="button" aria-label="Project" title="Project">
+            <svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>
+          </button>
+        </nav>
+        <button
+          id="rail-search"
+          class="icon-button"
+          type="button"
+          aria-label="Command palette"
+          title="Command palette (⌘K)"
+        >
+          <svg class="icon" aria-hidden="true"><use href="#i-command" /></svg>
         </button>
         <div id="pane-switch" class="segmented" role="group" aria-label="Workspace panes" hidden>
           <button id="task-pane-button" type="button" aria-controls="task-pane" aria-pressed="true">Task</button>
@@ -152,8 +217,17 @@
             ><span id="review-count" class="badge"></span>
           </button>
         </div>
+        <div id="run-filters" class="filters" role="group" aria-label="Filter runs">
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="attention" aria-pressed="false">Needs review</button>
+          <button type="button" data-filter="active" aria-pressed="false">Running</button>
+          <button type="button" data-filter="bad" aria-pressed="false">Failed</button>
+          <button type="button" data-filter="good" aria-pressed="false">Done</button>
+        </div>
         <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
-        <nav id="run-list" aria-label="Run history"></nav>
+        <nav id="run-list" aria-label="Run history">
+          <div class="skeleton-list" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+        </nav>
       </aside>
       <div id="rail-scrim" class="rail-scrim" aria-hidden="true"></div>
 
@@ -187,10 +261,17 @@
           </header>
           <div class="conversation-scroll">
             <div class="conversation-content">
-              <div id="notice" class="notice" role="status">Loading workspace…</div>
+              <div id="notice" class="notice" role="status">
+                <div class="skeleton-thread" aria-hidden="true"><span></span><span></span><span></span></div>
+                <span class="visually-hidden">Loading workspace…</span>
+              </div>
               <section id="starter" class="starter" aria-labelledby="starter-title" hidden>
                 <span class="starter-mark" aria-hidden="true"></span>
                 <h2 id="starter-title">What should DAX build?</h2>
+              </section>
+              <section id="project-page" class="project-page" aria-labelledby="project-title" hidden>
+                <h2 id="project-title">Project</h2>
+                <div id="project-body"></div>
               </section>
               <article id="review" aria-labelledby="intent" hidden>
                 <div class="message from-user">
@@ -202,6 +283,7 @@
                 <div class="message from-dax">
                   <p class="speaker"><span class="speaker-mark" aria-hidden="true"></span>DAX</p>
                   <section id="run-state" class="state-card" aria-label="Run status"></section>
+                  <button id="diff-card" class="diff-card" type="button" hidden></button>
                   <section id="activity" class="activity" aria-labelledby="activity-title">
                     <h3 id="activity-title" class="section-label">Progress</h3>
                     <ol id="milestones" class="milestones"></ol>
@@ -215,16 +297,6 @@
             </div>
           </div>
           <div class="composer-dock">
-            <div class="composer-context" aria-label="Task context">
-              <span class="context-chip" title="Repository"
-                ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
-                ><span id="starter-project">This project</span></span
-              >
-              <span class="context-chip"
-                ><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg
-                ><span>Governed run · paths and checks next</span></span
-              >
-            </div>
             <form id="quick-task" class="composer" aria-labelledby="composer-label">
               <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
               <textarea
@@ -238,23 +310,83 @@
               <div class="composer-bar">
                 <label class="worker-pick">
                   <span class="visually-hidden">Worker</span>
-                  <select id="quick-worker"></select>
+                  <select id="quick-worker">
+                    <option value="codex">Codex CLI</option>
+                    <option value="claude">Claude Code</option>
+                    <option value="antigravity">Antigravity CLI</option>
+                    <option value="gemini">Gemini CLI</option>
+                  </select>
                   <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
                 </label>
-                <span class="composer-hint" aria-hidden="true">Enter to set paths and checks</span>
+                <label id="model-pick" class="worker-pick" hidden>
+                  <span class="visually-hidden">Antigravity model</span>
+                  <select id="quick-model"></select>
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+                </label>
+                <span id="composer-hint" class="composer-hint" aria-hidden="true"></span>
                 <button
                   id="quick-submit"
                   type="submit"
                   class="send"
-                  aria-label="Set up task"
-                  title="Set up task (Enter)"
+                  aria-label="Start task"
+                  title="Start task (Enter)"
                   disabled
                 >
                   <svg class="icon" aria-hidden="true"><use href="#i-arrow-up" /></svg>
                 </button>
               </div>
             </form>
+            <div class="composer-tray" role="group" aria-label="Task setup">
+              <span class="tray-chip static" title="Repository"
+                ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg
+                ><span id="starter-project">This project</span></span
+              >
+              <button
+                id="paths-chip"
+                class="tray-chip"
+                type="button"
+                data-scope="paths"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="scope-popover"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-path" /></svg><span class="chip-label">Paths</span
+                ><span id="paths-value" class="chip-value">Add</span>
+              </button>
+              <button
+                id="checks-chip"
+                class="tray-chip"
+                type="button"
+                data-scope="checks"
+                aria-haspopup="dialog"
+                aria-expanded="false"
+                aria-controls="scope-popover"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#i-check-circle" /></svg
+                ><span class="chip-label">Checks</span><span id="checks-value" class="chip-value">Add</span>
+              </button>
+              <span class="tray-spacer"></span>
+              <span id="launch-state" class="tray-state"></span>
+            </div>
+            <div id="scope-popover" class="popover" role="dialog" aria-labelledby="scope-title" hidden>
+              <h3 id="scope-title">Allowed paths</h3>
+              <p id="scope-hint" class="hint"></p>
+              <label class="visually-hidden" for="scope-input">One per line</label>
+              <textarea id="scope-input" rows="4" aria-describedby="scope-hint"></textarea>
+              <div id="scope-recent" class="scope-recent"></div>
+              <div class="popover-foot">
+                <button id="scope-clear" class="text-button" type="button">Clear</button>
+                <button id="scope-done" class="button primary" type="button">Done</button>
+              </div>
+            </div>
+            <p id="launch-error" class="launch-error" role="alert" hidden></p>
             <p id="composer-access" class="composer-access" role="status"></p>
+            <section id="templates" class="templates" aria-labelledby="templates-title" hidden>
+              <h3 id="templates-title">
+                <svg class="icon" aria-hidden="true"><use href="#i-sparkle" /></svg>Start from a template
+              </h3>
+              <div id="template-cards" class="template-grid"></div>
+            </section>
           </div>
         </section>
 
@@ -319,6 +451,17 @@
           <div class="review-scroll">
             <p class="review-summary"><span id="review-status" class="pill"></span></p>
             <section id="changes" class="view" aria-label="Changes">
+              <div id="diff-tools" class="view-toolbar" role="group" aria-label="Diff view" hidden>
+                <button id="expand-all" class="tool-button" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-unfold" /></svg>Expand all
+                </button>
+                <button id="collapse-all" class="tool-button" type="button">
+                  <svg class="icon" aria-hidden="true"><use href="#i-fold" /></svg>Collapse all
+                </button>
+                <button id="wrap-lines" class="tool-button" type="button" aria-pressed="false">
+                  <svg class="icon" aria-hidden="true"><use href="#i-wrap" /></svg>Wrap lines
+                </button>
+              </div>
               <div id="file-list"></div>
               <div id="patch"></div>
             </section>
@@ -334,66 +477,36 @@
       </main>
     </div>
     <p id="announcer" class="visually-hidden" role="status" aria-live="polite"></p>
+    <div id="toast" class="toast" aria-hidden="true" hidden></div>
 
-    <dialog id="task-dialog" aria-labelledby="task-title">
-      <form id="task-form" method="post">
-        <div class="dialog-head">
-          <div>
-            <h2 id="task-title">Set up task</h2>
-            <p id="task-repository" class="hint"></p>
-          </div>
-          <button id="cancel-task" class="icon-button" type="button" aria-label="Close" title="Close">
-            <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
-          </button>
-        </div>
-        <div class="task-fields">
-          <label for="task-intent">Task</label>
-          <textarea
-            id="task-intent"
-            rows="3"
-            required
-            maxlength="20000"
-            placeholder="Fix a bug, add a test, or make a small change…"
-            autofocus
-          ></textarea>
-          <label for="task-worker">Worker</label>
-          <select id="task-worker">
-            <option value="codex">Codex CLI</option>
-            <option value="claude">Claude Code</option>
-            <option value="antigravity">Antigravity CLI</option>
-            <option value="gemini">Gemini CLI</option>
-          </select>
-          <div id="task-model-field" hidden>
-            <label for="task-model">Antigravity model</label>
-            <select id="task-model"></select>
-            <p id="model-status" class="hint" role="status"></p>
-          </div>
-          <div class="task-columns">
-            <div>
-              <label for="task-scope">Allowed paths</label>
-              <textarea id="task-scope" rows="3" placeholder="src/**" required aria-describedby="scope-hint"></textarea>
-              <p id="scope-hint" class="hint">Repository paths or globs, one per line.</p>
-            </div>
-            <div>
-              <label for="task-checks">Verification commands</label>
-              <textarea
-                id="task-checks"
-                rows="3"
-                placeholder="bun test"
-                required
-                aria-describedby="checks-hint"
-              ></textarea>
-              <p id="checks-hint" class="hint">One command per line.</p>
-            </div>
-          </div>
-          <p id="task-access" class="callout" role="status" hidden></p>
-          <p id="task-error" class="callout error" role="alert" hidden></p>
-        </div>
-        <div class="dialog-foot">
-          <p class="hint">DAX runs the worker in a disposable checkout and pauses for review.</p>
-          <button id="start-task" type="submit" class="button primary" disabled>Start task</button>
-        </div>
-      </form>
+    <dialog id="palette" class="palette" aria-label="Command palette">
+      <div class="palette-input">
+        <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+        <input
+          id="palette-input"
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-list"
+          aria-autocomplete="list"
+          aria-label="Search runs and actions"
+          placeholder="Search runs and actions"
+          autocomplete="off"
+        />
+        <kbd>Esc</kbd>
+      </div>
+      <ul id="palette-list" class="palette-list" role="listbox" aria-label="Results"></ul>
+      <p class="palette-foot">↑ ↓ to move · Enter to open · Esc to close</p>
+    </dialog>
+
+    <dialog id="shortcuts" class="sheet" aria-labelledby="shortcuts-title">
+      <div class="sheet-head">
+        <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+        <button id="shortcuts-close" class="icon-button" type="button" aria-label="Close" title="Close">
+          <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+        </button>
+      </div>
+      <dl id="shortcut-list" class="shortcut-list"></dl>
     </dialog>
   </body>
 </html>

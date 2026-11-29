@@ -1,20 +1,25 @@
 /* global document, location, history */
 import {
   activeStatuses,
+  addRecentScope,
   checkSummary,
   createLatest,
+  diffTotals,
   eventLabels,
   formatClock,
   formatDuration,
   formatWhen,
+  lines,
   matchesFilter,
   milestones,
   matchSections,
   plural,
+  rankCommands,
   runSummary,
   splitPatch,
   statusLabel,
   statusTone,
+  taskTemplates,
   visiblePath,
 } from "/review/model.js"
 
@@ -29,7 +34,10 @@ let route = readRoute()
 let downloadUrl
 let project
 let projectLoaded = false
-let canStartTask = false
+let runFilter = "all"
+let titleBase = "Workspace · DAX"
+let pendingCount = 0
+let toastTimer
 let startingTask = false
 let selectedRun
 let queueGroups = []
@@ -44,7 +52,30 @@ let reviewedRunId
 
 function readRoute() {
   const params = new URLSearchParams(location.search)
-  return { run: params.get("run") ?? undefined, fresh: params.has("new") }
+  return {
+    run: params.get("run") ?? undefined,
+    fresh: params.has("new"),
+    section: params.get("section") === "project" ? "project" : undefined,
+  }
+}
+
+function setTitle(base) {
+  titleBase = base
+  document.title = `${pendingCount ? `(${pendingCount}) ` : ""}${base}`
+}
+
+function toast(message) {
+  const element = byId("toast")
+  element.textContent = message
+  element.hidden = false
+  element.dataset.show = "true"
+  globalThis.clearTimeout(toastTimer)
+  toastTimer = globalThis.setTimeout(() => {
+    element.dataset.show = "false"
+    toastTimer = globalThis.setTimeout(() => {
+      element.hidden = true
+    }, 200)
+  }, 2200)
 }
 
 function node(tag, text, className) {
@@ -99,8 +130,9 @@ async function copyText(text, button, done = "Copied") {
   const previous = label?.textContent
   try {
     await globalThis.navigator.clipboard.writeText(text)
-    if (label) label.textContent = done
+    if (label && label.closest(".meta-button, .button")) label.textContent = done
     announce(done)
+    toast(done)
   } catch {
     // Clipboard access can be refused. Show the value so it can be copied by hand.
     if (label) label.textContent = text
@@ -119,7 +151,7 @@ function renderQueue() {
   const filter = byId("run-filter").value.trim()
   nav.replaceChildren()
   for (const [title, groupItems] of queueGroups) {
-    const items = groupItems.filter((item) => matchesFilter(item, filter))
+    const items = groupItems.filter((item) => matchesFilter(item, filter) && matchesStatusFilter(item))
     if (items.length === 0) continue
     const group = node("section", undefined, "run-group")
     const heading = node("h3", title)
@@ -141,12 +173,59 @@ function renderQueue() {
     }
     nav.append(group)
   }
-  if (filter && nav.childElementCount === 0) nav.append(node("p", "No matching runs.", "queue-empty"))
+  if ((filter || runFilter !== "all") && nav.childElementCount === 0) {
+    const label = {
+      attention: "No runs are waiting for review.",
+      active: "Nothing is running.",
+      bad: "No failed runs.",
+      good: "No finished runs yet.",
+    }[runFilter]
+    nav.append(node("p", filter ? "No matching runs." : (label ?? "No matching runs."), "queue-empty"))
+  }
   markCurrent()
   const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
   byId("next-review").hidden = pending.length === 0
   byId("review-count").textContent = pending.length ? String(pending.length) : ""
+  pendingCount = pending.length
+  const railBadge = byId("rail-queue-badge")
+  railBadge.textContent = pending.length ? String(pending.length) : ""
+  railBadge.hidden = !pending.length
+  byId("rail-queue").setAttribute(
+    "aria-label",
+    pending.length ? `Review queue, ${plural(pending.length, "run")} waiting` : "Review queue",
+  )
+  setTitle(titleBase)
   renderHome()
+}
+
+function matchesStatusFilter(item) {
+  if (runFilter === "all") return true
+  const tone = statusTone(item.status)
+  if (runFilter === "good") return tone === "good" || tone === "neutral"
+  return tone === runFilter
+}
+
+function setRunFilter(filter) {
+  runFilter = filter
+  for (const button of document.querySelectorAll("[data-filter]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.filter === filter))
+  }
+  renderQueue()
+  syncRailCurrent()
+}
+
+function syncRailCurrent() {
+  const current = route.fresh
+    ? "rail-new"
+    : route.section === "project"
+      ? "rail-project"
+      : runFilter === "attention"
+        ? "rail-queue"
+        : "rail-runs"
+  for (const id of ["rail-new", "rail-runs", "rail-queue", "rail-project"]) {
+    if (id === current) byId(id).setAttribute("aria-current", "page")
+    else byId(id).removeAttribute("aria-current")
+  }
 }
 
 /** Cards beside the start screen for runs that need attention. */
@@ -270,6 +349,7 @@ function renderPatch(run) {
     files.append(list)
   }
 
+  byId("diff-tools").hidden = !run.patch
   if (!run.patch) {
     patch.append(
       node(
@@ -480,14 +560,9 @@ function renderRunState(run) {
     open.append(
       node("span", run.status === "failed" && checkSummary(run.verification).failed ? "View checks" : "Open review"),
     )
-    open.addEventListener("click", () => {
-      const view = run.status === "failed" && checkSummary(run.verification).failed ? "checks" : "changes"
-      chosenView = view
-      showView(view)
-      if (wideScreen.matches) setReviewPanel({ hidden: false })
-      else focusPane("review")
-      tabs.find((tab) => tab.dataset.view === view)?.focus()
-    })
+    open.addEventListener("click", () =>
+      openReview(run.status === "failed" && checkSummary(run.verification).failed ? "checks" : "changes"),
+    )
     actions.append(open)
   }
   if (summary.approvalCommand) {
@@ -514,7 +589,12 @@ function renderActivity(run) {
     if (step.state === "failed") mark.append(icon("x"))
     const text = node("span", undefined, "milestone-text")
     text.append(node("span", step.label, "milestone-label"))
-    if (step.detail) text.append(node("span", step.detail, "milestone-detail"))
+    // Sub-second steps read as noise; show a duration only from one second up.
+    const duration = step.duration >= 1000 ? formatDuration(step.duration) : ""
+    const detail = [step.detail, duration && (step.state === "current" ? `${duration} so far` : duration)]
+      .filter(Boolean)
+      .join(" · ")
+    if (detail) text.append(node("span", detail, "milestone-detail"))
     const state = { done: "done", current: "in progress", failed: "failed", upcoming: "not started" }[step.state]
     text.append(node("span", `, ${state}`, "visually-hidden"))
     item.append(mark, text)
@@ -539,6 +619,37 @@ function renderActivity(run) {
   }
 }
 
+/** A compact summary of the saved patch in the thread; it opens the diff. */
+function renderDiffCard(run) {
+  const card = byId("diff-card")
+  const { files } = splitPatch(run.patch)
+  card.hidden = files.length === 0
+  if (card.hidden) return
+  const totals = diffTotals(files)
+  card.replaceChildren()
+  const head = node("span", undefined, "diff-card-head")
+  head.append(node("strong", `${plural(totals.files, "file")} changed`))
+  const stat = node("span", undefined, "diff-stat")
+  stat.append(node("span", `+${totals.added}`, "add"), node("span", `−${totals.removed}`, "del"))
+  head.append(stat)
+  const names = node("span", undefined, "diff-card-files")
+  for (const file of files.slice(0, 3)) names.append(node("span", visiblePath(file.path)))
+  if (files.length > 3) names.append(node("span", `+${files.length - 3} more`))
+  card.append(head, names, node("span", "View changes", "diff-card-action"))
+  card.setAttribute(
+    "aria-label",
+    `${plural(totals.files, "file")} changed, ${totals.added} lines added, ${totals.removed} removed. View changes`,
+  )
+}
+
+function openReview(view = "changes") {
+  chosenView = view
+  showView(view)
+  if (wideScreen.matches) setReviewPanel({ hidden: false })
+  else focusPane("review")
+  tabs.find((tab) => tab.dataset.view === view)?.focus()
+}
+
 function syncTitleToggle() {
   const title = byId("task-message")
   const toggle = byId("intent-toggle")
@@ -551,7 +662,10 @@ function setMode(mode) {
   byId("starter").hidden = mode !== "new"
   byId("review").hidden = mode !== "run"
   byId("notice").hidden = mode !== "notice"
+  byId("project-page").hidden = mode !== "project"
+  byId("templates").hidden = mode !== "new"
   syncHome()
+  syncRailCurrent()
 }
 
 function renderRun(run) {
@@ -568,7 +682,7 @@ function renderRun(run) {
     eventLogOpen = false
     openChecks.clear()
   }
-  document.title = `${run.intent?.slice(0, 60) || "Worker run"} · DAX`
+  setTitle(`${run.intent?.slice(0, 60) || "Worker run"} · DAX`)
   const repository = byId("repository")
   repository.title = run.repository || ""
   repository.textContent = run.repository?.split(/[\\/]/).filter(Boolean).at(-1) || "Project"
@@ -601,6 +715,7 @@ function renderRun(run) {
   byId("review-status").replaceWith(statusBadge)
 
   renderPatch(run)
+  renderDiffCard(run)
   renderChecks(run.verification)
   renderApprovals(run)
   reviewedRunId = run.runId
@@ -618,12 +733,126 @@ function showNotice(message) {
   byId("notice").textContent = message
 }
 
+function showProject() {
+  selectedRun = undefined
+  lastRunSnapshot = undefined
+  setReviewVisible(false)
+  setMode("project")
+  setTitle("Project · DAX")
+  renderProject()
+}
+
+const shortcuts = [
+  [isMac ? "⌘ K" : "Ctrl K", "Open the command palette"],
+  ["Enter", "Start the task in the composer"],
+  ["Shift Enter", "New line in the composer"],
+  ["Esc", "Close a menu, editor, or the history panel"],
+  ["?", "Show keyboard shortcuts"],
+  ["← →", "Resize the review panel (divider focused)"],
+]
+
+function projectCard(title, iconName) {
+  const card = node("section", undefined, "project-card")
+  const heading = node("h3")
+  heading.append(icon(iconName), title)
+  card.append(heading)
+  return card
+}
+
+function renderProject() {
+  const body = byId("project-body")
+  body.replaceChildren()
+  const name = project?.repository?.split(/[\\/]/).filter(Boolean).at(-1) ?? "This project"
+  byId("project-title").textContent = name
+
+  const repo = projectCard("Repository", "folder")
+  repo.append(node("p", project?.repository ?? "Unknown", "project-path"))
+  repo.append(node("p", project?.git ? "Git repository" : "Not a Git repository", "hint"))
+  body.append(repo)
+
+  const launch = projectCard("Launching", "shield")
+  const blocker = launchBlocker()
+  launch.append(badge(blocker ? "skipped" : "passed", blocker ? "Read-only" : "Launching is on"))
+  launch.append(
+    node(
+      "p",
+      blocker || "Tasks run in a disposable checkout, use only the paths you allow, and wait for your review.",
+      "hint",
+    ),
+  )
+  body.append(launch)
+
+  const counts = projectCard("Runs", "list")
+  const stats = node("div", undefined, "project-stats")
+  const groups = Object.fromEntries(queueGroups)
+  for (const [label, value, filter] of [
+    ["Waiting for review", groups["Needs review"]?.length ?? 0, "attention"],
+    ["In progress", groups["In progress"]?.length ?? 0, "active"],
+    ["Recent", groups.Recent?.length ?? 0, "all"],
+  ]) {
+    const stat = node("button", undefined, "project-stat")
+    stat.type = "button"
+    stat.append(node("strong", String(value)), node("span", label))
+    stat.addEventListener("click", () => {
+      setRunFilter(filter)
+      setRail(true)
+    })
+    stats.append(stat)
+  }
+  counts.append(stats)
+  body.append(counts)
+
+  const workers = projectCard("Workers", "terminal")
+  const workerList = node("ul", undefined, "project-list")
+  for (const option of quickWorker.options) workerList.append(node("li", option.textContent))
+  workers.append(workerList)
+  body.append(workers)
+
+  const saved = projectCard("Saved paths and checks", "path")
+  const recent = readRecent()
+  if (!recent.length)
+    saved.append(node("p", "Paths and checks you launch with are saved here on this browser.", "hint"))
+  for (const [index, item] of recent.entries()) {
+    const row = node("div", undefined, "saved-scope")
+    const text = node("div", undefined, "saved-scope-text")
+    text.append(node("code", item.paths.join(", ")), node("code", item.checks.join(", ")))
+    const use = node("button", "Use", "button")
+    use.type = "button"
+    use.addEventListener("click", () => {
+      scope.paths = [...item.paths]
+      scope.checks = [...item.checks]
+      navigate("new", { focusComposer: true })
+      syncComposer()
+      toast("Paths and checks added to the composer")
+    })
+    const remove = node("button", undefined, "icon-button")
+    remove.type = "button"
+    remove.setAttribute("aria-label", `Remove saved paths ${item.paths.join(", ")}`)
+    remove.title = "Remove"
+    remove.append(icon("close"))
+    remove.addEventListener("click", () => {
+      writeRecent(recent.filter((_, position) => position !== index))
+      renderProject()
+      toast("Removed")
+    })
+    row.append(text, use, remove)
+    saved.append(row)
+  }
+  body.append(saved)
+
+  const keys = projectCard("Keyboard shortcuts", "keyboard")
+  const list = node("dl", undefined, "shortcut-list")
+  for (const [key, label] of shortcuts) list.append(node("dt", key), node("dd", label))
+  keys.append(list)
+  body.append(keys)
+}
+
 function showStarter() {
   selectedRun = undefined
   lastRunSnapshot = undefined
   setReviewVisible(false)
   setMode("new")
-  document.title = "New task · DAX"
+  setTitle("New task · DAX")
 }
 
 /* ---------- Loading and navigation ---------- */
@@ -642,13 +871,14 @@ async function load({ background = false } = {}) {
   const queueStatus = byId("queue-status")
   button.dataset.busy = "true"
   try {
-    let selected = wanted.fresh ? undefined : wanted.run
+    let selected = wanted.fresh || wanted.section ? undefined : wanted.run
     try {
       const overview = await read("/review/runs", request.signal)
       if (!request.isCurrent()) return
       const pending = overview.activeRuns.filter((run) => run.status === "waiting_approval")
       const active = overview.activeRuns.filter((run) => run.status !== "waiting_approval")
-      if (!wanted.fresh) selected ??= pending[0]?.runId ?? active[0]?.runId ?? overview.recentRuns[0]?.runId
+      if (!wanted.fresh && !wanted.section)
+        selected ??= pending[0]?.runId ?? active[0]?.runId ?? overview.recentRuns[0]?.runId
       const total = overview.activeRuns.length + overview.recentRuns.length
       queueStatus.textContent = total
         ? pending.length
@@ -668,6 +898,11 @@ async function load({ background = false } = {}) {
       queueGroups = []
       if (!selected && !wanted.fresh)
         throw new Error("Could not load the review workspace. Refresh to try again.", { cause: error })
+    }
+    if (wanted.section === "project") {
+      syncQueue()
+      showProject()
+      return
     }
     if (!selected) {
       syncQueue()
@@ -747,21 +982,58 @@ async function loadProject() {
   const starterProject = byId("starter-project")
   starterProject.textContent = name || "This project"
   starterProject.parentElement.title = project?.repository ?? "Repository"
+  if (conversation.dataset.mode === "project") renderProject()
 }
 
-/* ---------- Composer and task dialog ---------- */
+/* ---------- Composer: start a governed task in place ---------- */
 
-const taskDialog = byId("task-dialog")
-const taskWorker = byId("task-worker")
-const taskModel = byId("task-model")
-const startTask = byId("start-task")
 const quickIntent = byId("quick-intent")
 const quickWorker = byId("quick-worker")
+const quickModel = byId("quick-model")
 const quickSubmit = byId("quick-submit")
+const scopePopover = byId("scope-popover")
+const scopeInput = byId("scope-input")
+const scope = { paths: [], checks: [] }
+let scopeMode = "paths"
+let scopeTrigger
 
-quickWorker.replaceChildren(
-  ...[...taskWorker.options].map((option) => new globalThis.Option(option.textContent, option.value)),
-)
+const scopeCopy = {
+  paths: {
+    title: "Allowed paths",
+    hint: "Repository paths or globs the worker may change, one per line.",
+    placeholder: "src/**",
+    noun: "path",
+  },
+  checks: {
+    title: "Verification checks",
+    hint: "Commands DAX runs after the worker finishes, one per line.",
+    placeholder: "bun test",
+    noun: "check",
+  },
+}
+
+function recentKey() {
+  return `dax-recent-scopes:${project?.repository ?? "workspace"}`
+}
+
+function readRecent() {
+  try {
+    const stored = JSON.parse(globalThis.localStorage.getItem(recentKey()) ?? "[]")
+    return Array.isArray(stored)
+      ? stored.filter((item) => Array.isArray(item?.paths) && Array.isArray(item?.checks))
+      : []
+  } catch {
+    return []
+  }
+}
+
+function writeRecent(list) {
+  try {
+    globalThis.localStorage.setItem(recentKey(), JSON.stringify(list))
+  } catch {
+    // Recent scopes are a convenience; launching works without storage.
+  }
+}
 
 function launchBlocker() {
   if (!project) return "DAX could not load this project. Refresh to try again."
@@ -771,12 +1043,44 @@ function launchBlocker() {
   return ""
 }
 
+function missingForLaunch() {
+  const missing = []
+  if (!quickIntent.value.trim()) missing.push("task")
+  if (!scope.paths.length) missing.push("paths")
+  if (!scope.checks.length) missing.push("checks")
+  if (quickWorker.value === "antigravity" && !quickModel.value) missing.push("model")
+  return missing
+}
+
+function summarizeScope(values) {
+  if (values.length === 0) return "Add"
+  return values.length === 1 ? values[0] : `${values[0]} +${values.length - 1}`
+}
+
 function syncComposer() {
   const blocker = projectLoaded ? launchBlocker() : ""
   const access = byId("composer-access")
   access.textContent = blocker
   access.hidden = !blocker
-  quickSubmit.disabled = !projectLoaded || Boolean(blocker) || !quickIntent.value.trim()
+  for (const mode of ["paths", "checks"]) {
+    const chip = byId(`${mode}-chip`)
+    const values = scope[mode]
+    byId(`${mode}-value`).textContent = summarizeScope(values)
+    chip.dataset.filled = values.length ? "true" : "false"
+    chip.title = values.length ? values.join("\n") : `Add ${scopeCopy[mode].noun}s`
+    chip.setAttribute("aria-label", `${scopeCopy[mode].title}: ${values.length ? values.join(", ") : "none yet"}. Edit`)
+  }
+  const missing = missingForLaunch()
+  quickSubmit.disabled = !projectLoaded || Boolean(blocker) || startingTask || missing.includes("task")
+  const hint = byId("composer-hint")
+  if (startingTask) hint.textContent = "Starting…"
+  else if (blocker) hint.textContent = ""
+  else if (missing.includes("paths") || missing.includes("checks")) hint.textContent = "Add paths and checks below"
+  else if (missing.includes("model")) hint.textContent = "Choose a model"
+  else hint.textContent = "Enter to start"
+  const state = byId("launch-state")
+  state.textContent = !projectLoaded ? "" : blocker ? "Read-only" : "Governed run"
+  state.dataset.tone = blocker ? "neutral" : "good"
   byId("quick-task").dataset.blocked = blocker ? "true" : "false"
 }
 
@@ -785,103 +1089,186 @@ function growComposer() {
   quickIntent.style.height = `${Math.min(quickIntent.scrollHeight, Math.round(globalThis.innerHeight * 0.3))}px`
 }
 
-function syncTaskAvailability() {
-  const modelMissing = taskWorker.value === "antigravity" && !taskModel.value
-  startTask.disabled = !canStartTask || startingTask || modelMissing
-  byId("cancel-task").disabled = startingTask
+function showLaunchError(message) {
+  const error = byId("launch-error")
+  error.textContent = message
+  error.hidden = !message
 }
 
 async function refreshModels() {
-  const showModels = taskWorker.value === "antigravity"
-  byId("task-model-field").hidden = !showModels
-  syncTaskAvailability()
+  const showModels = quickWorker.value === "antigravity"
+  byId("model-pick").hidden = !showModels
+  syncComposer()
   if (!showModels || modelOptions) return
-  const status = byId("model-status")
-  status.textContent = "Loading models…"
+  quickModel.replaceChildren(
+    Object.assign(node("option", "Loading models…"), { value: "", disabled: true, selected: true }),
+  )
   try {
     const { models } = await read("/runs/agy/models")
     modelOptions = models
-    const first = Object.assign(node("option", "Choose a model"), { value: "", disabled: true, selected: true })
-    taskModel.replaceChildren(
+    const first = Object.assign(node("option", models.length ? "Choose a model" : "No models found"), {
+      value: "",
+      disabled: true,
+      selected: true,
+    })
+    quickModel.replaceChildren(
       first,
       ...models.map((model) => Object.assign(node("option", model.name), { value: model.id })),
     )
-    status.textContent = models.length ? "" : "No authenticated Antigravity models were found."
+    if (!models.length)
+      showLaunchError("No authenticated Antigravity models were found. Check `agy models` in your terminal.")
   } catch {
-    status.textContent = "DAX could not load Antigravity models. Check `agy models` in your terminal."
+    modelOptions = undefined
+    quickModel.replaceChildren(
+      Object.assign(node("option", "Models unavailable"), { value: "", disabled: true, selected: true }),
+    )
+    showLaunchError("DAX could not load Antigravity models. Check `agy models` in your terminal.")
   } finally {
-    syncTaskAvailability()
-  }
-}
-
-async function openTask(prefill) {
-  if (taskDialog.open) return
-  const access = byId("task-access")
-  canStartTask = false
-  syncTaskAvailability()
-  byId("task-error").hidden = true
-  access.hidden = false
-  access.textContent = "Loading project…"
-  if (typeof prefill === "string") byId("task-intent").value = prefill
-  taskWorker.value = quickWorker.value
-  if (narrowScreen.matches) setRail(false)
-  taskDialog.showModal()
-  if (prefill) byId("task-scope").focus()
-  refreshModels()
-  try {
-    project = await read("/review/project")
-    byId("task-repository").textContent = project.git ? project.repository : ""
-    canStartTask = project.git && project.canStartRuns
-    access.hidden = canStartTask
-    access.textContent = launchBlocker()
-  } catch {
-    access.textContent = "DAX could not load the project. Close the form and reopen it to try again."
-  } finally {
-    syncTaskAvailability()
     syncComposer()
   }
 }
 
-function lines(id) {
-  return byId(id)
-    .value.split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
+/* Scope editor: one popover edits either the allowed paths or the checks. */
+
+function openScope(mode, { reason = false } = {}) {
+  scopeMode = mode
+  scopeTrigger = byId(`${mode}-chip`)
+  const copy = scopeCopy[mode]
+  byId("scope-title").textContent = copy.title
+  byId("scope-hint").textContent = reason ? `Add at least one ${copy.noun} to start this task. ${copy.hint}` : copy.hint
+  scopeInput.placeholder = copy.placeholder
+  scopeInput.value = scope[mode].join("\n")
+  renderRecentScopes()
+  scopePopover.hidden = false
+  for (const name of ["paths", "checks"]) byId(`${name}-chip`).setAttribute("aria-expanded", String(name === mode))
+  scopeInput.focus()
 }
 
-byId("task-form").addEventListener("submit", async (event) => {
-  event.preventDefault()
-  if (startTask.disabled) return
-  const error = byId("task-error")
-  error.hidden = true
+function closeScope({ save = true, focusTrigger = true } = {}) {
+  if (scopePopover.hidden) return
+  if (save) scope[scopeMode] = lines(scopeInput.value)
+  scopePopover.hidden = true
+  for (const name of ["paths", "checks"]) byId(`${name}-chip`).setAttribute("aria-expanded", "false")
+  syncComposer()
+  if (focusTrigger) scopeTrigger?.focus()
+}
+
+function renderRecentScopes() {
+  const box = byId("scope-recent")
+  box.replaceChildren()
+  const seen = new Set()
+  const options = []
+  for (const item of readRecent()) {
+    const values = item[scopeMode]
+    const key = values.join("\n")
+    if (!values.length || seen.has(key)) continue
+    seen.add(key)
+    options.push(values)
+  }
+  if (!options.length) return
+  box.append(node("p", "Recently used", "scope-recent-title"))
+  for (const values of options.slice(0, 5)) {
+    const option = node("button", values.join(", "), "scope-option")
+    option.type = "button"
+    option.addEventListener("click", () => {
+      scopeInput.value = values.join("\n")
+      scopeInput.focus()
+    })
+    box.append(option)
+  }
+}
+
+for (const mode of ["paths", "checks"]) {
+  byId(`${mode}-chip`).addEventListener("click", () => {
+    if (!scopePopover.hidden && scopeMode === mode) closeScope()
+    else {
+      if (!scopePopover.hidden) closeScope({ focusTrigger: false })
+      openScope(mode)
+    }
+  })
+}
+byId("scope-done").addEventListener("click", () => closeScope())
+byId("scope-clear").addEventListener("click", () => {
+  scopeInput.value = ""
+  scopeInput.focus()
+})
+scopePopover.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault()
+    event.stopPropagation()
+    closeScope()
+  } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault()
+    closeScope()
+  }
+})
+document.addEventListener("pointerdown", (event) => {
+  if (scopePopover.hidden) return
+  if (scopePopover.contains(event.target) || event.target.closest?.(".tray-chip")) return
+  closeScope({ focusTrigger: false })
+})
+
+/* Templates fill the composer; nothing runs until the person sends it. */
+
+function renderTemplates() {
+  const grid = byId("template-cards")
+  grid.replaceChildren()
+  for (const template of taskTemplates) {
+    const card = node("button", undefined, "template-card")
+    card.type = "button"
+    card.dataset.template = template.id
+    const top = node("span", undefined, "template-top")
+    top.append(icon("sparkle", "icon template-icon"), node("span", "Try", "template-try"))
+    card.append(top, node("span", template.title, "template-title"), node("span", template.detail, "template-detail"))
+    card.addEventListener("click", () => applyTemplate(template))
+    grid.append(card)
+  }
+}
+
+function applyTemplate(template) {
+  quickIntent.value = template.task
+  scope.paths = [...template.paths]
+  scope.checks = [...template.checks]
+  showLaunchError("")
+  growComposer()
+  syncComposer()
+  quickIntent.focus()
+  quickIntent.setSelectionRange(quickIntent.value.length, quickIntent.value.length)
+  toast(`${template.title}: finish the description, then press Enter`)
+}
+
+async function launchTask() {
+  showLaunchError("")
   startingTask = true
-  syncTaskAvailability()
-  startTask.textContent = "Starting…"
-  const workerId = taskWorker.value
-  const model = workerId === "antigravity" ? modelOptions?.find((option) => option.id === taskModel.value) : undefined
+  syncComposer()
+  const workerId = quickWorker.value
+  const model = workerId === "antigravity" ? modelOptions?.find((option) => option.id === quickModel.value) : undefined
   try {
     const response = await fetch("/review/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
-        task: byId("task-intent").value,
+        task: quickIntent.value,
         workerId,
-        writeScope: lines("task-scope"),
-        verification: lines("task-checks"),
+        writeScope: scope.paths,
+        verification: scope.checks,
         ...(model ? { modelId: model.id, modelName: model.name } : {}),
       }),
     })
     const result = await response.json().catch(() => null)
     if (!response.ok) throw new Error(result?.error || `DAX could not start the task (HTTP ${response.status}).`)
-    location.assign("/review?" + new URLSearchParams({ run: result.runId }))
+    writeRecent(addRecentScope(readRecent(), scope))
+    quickIntent.value = ""
+    growComposer()
+    toast("Task started")
+    navigate(new URLSearchParams({ run: result.runId }).toString())
   } catch (failure) {
-    error.textContent = failure.message
-    error.hidden = false
+    showLaunchError(failure.message)
+  } finally {
     startingTask = false
-    startTask.textContent = "Start task"
-    syncTaskAvailability()
+    syncComposer()
   }
-})
+}
 
 quickIntent.addEventListener("input", () => {
   growComposer()
@@ -894,31 +1281,27 @@ quickIntent.addEventListener("keydown", (event) => {
 })
 byId("quick-task").addEventListener("submit", (event) => {
   event.preventDefault()
-  const intent = quickIntent.value.trim()
-  if (intent && !quickSubmit.disabled) openTask(intent)
+  if (quickSubmit.disabled) return
+  const missing = missingForLaunch()
+  if (missing.includes("paths") || missing.includes("checks")) {
+    openScope(missing.includes("paths") ? "paths" : "checks", { reason: true })
+    return
+  }
+  if (missing.includes("model")) {
+    showLaunchError("Choose an Antigravity model to start this task.")
+    quickModel.focus()
+    return
+  }
+  launchTask()
 })
 quickWorker.addEventListener("change", () => {
-  taskWorker.value = quickWorker.value
-})
-taskWorker.addEventListener("change", () => {
-  quickWorker.value = taskWorker.value
+  showLaunchError("")
   refreshModels()
 })
-byId("cancel-task").addEventListener("click", () => taskDialog.close())
-taskDialog.addEventListener("cancel", (event) => {
-  if (startingTask) event.preventDefault()
+quickModel.addEventListener("change", () => {
+  showLaunchError("")
+  syncComposer()
 })
-taskDialog.addEventListener("close", () => {
-  // Carry edits back so closing the form never loses the description.
-  const intent = byId("task-intent").value
-  if (intent.trim()) {
-    quickIntent.value = intent
-    growComposer()
-    syncComposer()
-  }
-  quickIntent.focus()
-})
-taskModel.addEventListener("change", syncTaskAvailability)
 
 /* ---------- Layout: rail, panes, divider ---------- */
 
@@ -979,18 +1362,52 @@ function setSearch(open, { focus = false } = {}) {
   if (!open && document.activeElement === document.body) byId("search-toggle").focus()
 }
 
-function openSearch() {
-  setRail(true)
-  setSearch(true, { focus: true })
-}
-
 byId("search-toggle").addEventListener("click", () => {
   const open = byId("search-row").hidden
   setSearch(open, { focus: open })
   if (!open) byId("search-toggle").focus()
 })
-byId("rail-search").addEventListener("click", openSearch)
+byId("rail-search").addEventListener("click", () => openPalette())
 byId("rail-new").addEventListener("click", () => navigate("new", { focusComposer: true }))
+byId("rail-runs").addEventListener("click", () => {
+  setRunFilter("all")
+  setRail(true)
+  if (route.fresh || route.section) navigate("")
+})
+byId("rail-queue").addEventListener("click", openQueue)
+byId("rail-project").addEventListener("click", () => navigate("section=project"))
+for (const button of document.querySelectorAll("[data-filter]")) {
+  button.addEventListener("click", () => setRunFilter(button.dataset.filter))
+}
+byId("diff-card").addEventListener("click", () => openReview("changes"))
+byId("expand-all").addEventListener("click", () => setAllFiles(true))
+byId("collapse-all").addEventListener("click", () => setAllFiles(false))
+byId("wrap-lines").addEventListener("click", () => setWrap(byId("wrap-lines").getAttribute("aria-pressed") !== "true"))
+
+function openQueue() {
+  setRunFilter("attention")
+  setRail(true)
+  const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
+  if (pending.length && !pending.some((item) => item.runId === selectedRun?.runId)) {
+    navigate(new URLSearchParams({ run: pending[0].runId }).toString())
+  } else if (route.fresh || route.section) {
+    navigate("")
+  }
+}
+
+function setAllFiles(open) {
+  for (const block of byId("patch").querySelectorAll(".patch-file")) block.open = open
+}
+
+function setWrap(wrap) {
+  byId("wrap-lines").setAttribute("aria-pressed", String(wrap))
+  byId("patch").dataset.wrap = String(wrap)
+  try {
+    globalThis.localStorage.setItem("dax-diff-wrap", wrap ? "1" : "0")
+  } catch {
+    // The choice still applies for this page.
+  }
+}
 byId("next-review").addEventListener("click", () => {
   const next = queueGroups.find(([title]) => title === "Needs review")?.[1]?.[0]
   if (next) navigate(new URLSearchParams({ run: next.runId }).toString())
@@ -1168,11 +1585,211 @@ renderTheme()
 
 /* ---------- Keyboard ---------- */
 
+/* ---------- Command palette and shortcuts ---------- */
+
+const palette = byId("palette")
+const paletteInput = byId("palette-input")
+const paletteList = byId("palette-list")
+let paletteItems = []
+let paletteIndex = 0
+let paletteReturn
+
+function paletteCommands() {
+  const dark = document.documentElement.dataset.theme !== "light"
+  const pending = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
+  const commands = [
+    {
+      label: "New task",
+      keywords: "start create compose",
+      icon: "compose",
+      run: () => navigate("new", { focusComposer: true }),
+    },
+    ...(pending.length
+      ? [
+          {
+            label: "Next review",
+            keywords: "approve pending queue",
+            icon: "inbox",
+            run: () => navigate(new URLSearchParams({ run: pending[0].runId }).toString()),
+          },
+        ]
+      : []),
+    { label: "Open review queue", keywords: "pending approvals waiting", icon: "inbox", run: openQueue },
+    {
+      label: "Show all runs",
+      keywords: "history list",
+      icon: "list",
+      run: () => {
+        setRunFilter("all")
+        setRail(true)
+      },
+    },
+    {
+      label: "Open project page",
+      keywords: "repository settings info saved paths",
+      icon: "info",
+      run: () => navigate("section=project"),
+    },
+    {
+      label: dark ? "Switch to light theme" : "Switch to dark theme",
+      keywords: "theme appearance mode",
+      icon: dark ? "sun" : "moon",
+      run: () => byId("theme").click(),
+    },
+    { label: "Refresh", keywords: "reload update", icon: "refresh", run: () => byId("refresh").click() },
+    { label: "Keyboard shortcuts", keywords: "help keys", icon: "keyboard", run: openShortcuts },
+  ]
+  if (selectedRun) {
+    commands.splice(
+      2,
+      0,
+      { label: "View changes", keywords: "diff patch review", icon: "panel", run: () => openReview("changes") },
+      { label: "View checks", keywords: "tests verification", icon: "check-circle", run: () => openReview("checks") },
+      { label: "Copy run ID", keywords: "clipboard identifier", icon: "copy", run: () => byId("copy-run-id").click() },
+    )
+    if (wideScreen.matches) {
+      const hidden = workspace.dataset.reviewHidden !== undefined
+      commands.push({
+        label: hidden ? "Show review panel" : "Hide review panel",
+        keywords: "panel sidebar right",
+        icon: "panel",
+        run: () => byId("review-toggle").click(),
+      })
+    }
+  }
+  return commands
+}
+
+function renderPalette() {
+  const query = paletteInput.value.trim()
+  const actions = rankCommands(query, paletteCommands()).map((command) => ({ ...command, kind: "Actions" }))
+  const runs = queueGroups
+    .flatMap(([, items]) => items)
+    .filter((item) => query && matchesFilter(item, query))
+    .slice(0, 8)
+    .map((item) => ({
+      kind: "Runs",
+      label: item.title || item.runId,
+      detail: statusLabel(item.status),
+      tone: statusTone(item.status),
+      run: () => navigate(new URLSearchParams({ run: item.runId }).toString()),
+    }))
+  paletteItems = [...runs, ...actions]
+  paletteIndex = Math.min(paletteIndex, Math.max(0, paletteItems.length - 1))
+  paletteList.replaceChildren()
+  let group
+  for (const [index, item] of paletteItems.entries()) {
+    if (item.kind !== group) {
+      group = item.kind
+      const heading = node("li", group, "palette-group")
+      heading.setAttribute("role", "presentation")
+      paletteList.append(heading)
+    }
+    const option = node("li", undefined, "palette-option")
+    option.id = `palette-option-${index}`
+    option.setAttribute("role", "option")
+    option.setAttribute("aria-selected", String(index === paletteIndex))
+    if (item.tone) option.dataset.tone = item.tone
+    if (item.icon) option.append(icon(item.icon))
+    else {
+      const dot = node("span", undefined, "status-dot")
+      dot.setAttribute("aria-hidden", "true")
+      option.append(dot)
+    }
+    option.append(node("span", item.label, "palette-label"))
+    if (item.detail) option.append(node("span", item.detail, "palette-detail"))
+    option.addEventListener("pointermove", () => selectPalette(index, false))
+    option.addEventListener("click", () => runPalette(index))
+    paletteList.append(option)
+  }
+  if (!paletteItems.length) {
+    const empty = node("li", "No matching runs or actions.", "palette-empty")
+    empty.setAttribute("role", "presentation")
+    paletteList.append(empty)
+  }
+  paletteInput.setAttribute("aria-activedescendant", paletteItems.length ? `palette-option-${paletteIndex}` : "")
+}
+
+function selectPalette(index, scroll = true) {
+  if (!paletteItems.length) return
+  paletteIndex = (index + paletteItems.length) % paletteItems.length
+  for (const option of paletteList.querySelectorAll(".palette-option")) {
+    option.setAttribute("aria-selected", String(option.id === `palette-option-${paletteIndex}`))
+  }
+  paletteInput.setAttribute("aria-activedescendant", `palette-option-${paletteIndex}`)
+  if (scroll) byId(`palette-option-${paletteIndex}`)?.scrollIntoView({ block: "nearest" })
+}
+
+function runPalette(index) {
+  const item = paletteItems[index]
+  if (!item) return
+  paletteReturn = undefined
+  palette.close()
+  item.run()
+}
+
+function openPalette() {
+  if (palette.open) return
+  closeScope({ focusTrigger: false })
+  paletteReturn = document.activeElement
+  paletteInput.value = ""
+  paletteIndex = 0
+  renderPalette()
+  palette.showModal()
+  paletteInput.focus()
+}
+
+paletteInput.addEventListener("input", () => {
+  paletteIndex = 0
+  renderPalette()
+})
+paletteInput.addEventListener("keydown", (event) => {
+  if (event.key === "ArrowDown") selectPalette(paletteIndex + 1)
+  else if (event.key === "ArrowUp") selectPalette(paletteIndex - 1)
+  else if (event.key === "Enter") runPalette(paletteIndex)
+  else return
+  event.preventDefault()
+})
+palette.addEventListener("close", () => {
+  if (paletteReturn?.isConnected) paletteReturn.focus()
+})
+palette.addEventListener("click", (event) => {
+  if (event.target === palette) palette.close()
+})
+
+const shortcutSheet = byId("shortcuts")
+
+function openShortcuts() {
+  if (shortcutSheet.open) return
+  const list = byId("shortcut-list")
+  list.replaceChildren()
+  for (const [key, label] of shortcuts) list.append(node("dt", key), node("dd", label))
+  shortcutSheet.showModal()
+  byId("shortcuts-close").focus()
+}
+
+byId("shortcuts-close").addEventListener("click", () => shortcutSheet.close())
+shortcutSheet.addEventListener("click", (event) => {
+  if (event.target === shortcutSheet) shortcutSheet.close()
+})
+
+function isTyping(target) {
+  return (
+    target instanceof globalThis.HTMLElement &&
+    (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+  )
+}
+
 document.addEventListener("keydown", (event) => {
-  if (taskDialog.open) return
+  if (palette.open || shortcutSheet.open) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
     event.preventDefault()
-    openSearch()
+    openPalette()
+    return
+  }
+  if (event.key === "?" && !isTyping(event.target)) {
+    event.preventDefault()
+    openShortcuts()
     return
   }
   if (event.key === "Escape" && document.activeElement === byId("run-filter") && !narrowScreen.matches) {
@@ -1189,10 +1806,17 @@ document.addEventListener("keydown", (event) => {
 })
 
 setInterval(() => {
-  if (document.hidden || taskDialog.open) return
+  if (document.hidden || palette.open) return
   if (activeStatuses.has(selectedRun?.status)) load({ background: true })
 }, 5_000)
 
+try {
+  if (globalThis.localStorage.getItem("dax-diff-wrap") === "1") setWrap(true)
+} catch {
+  // Wrapping stays off without storage.
+}
+renderTemplates()
+syncRailCurrent()
 syncComposer()
 growComposer()
 loadProject()

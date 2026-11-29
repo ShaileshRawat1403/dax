@@ -358,3 +358,74 @@ test("createLatest lets only the most recent request finish rendering", () => {
   second.finish()
   expect(latest.busy).toBe(false)
 })
+
+test("milestones report how long the worker and checks took", () => {
+  const steps = model.milestones({
+    ...reviewRun,
+    verification: {
+      checks: [
+        { status: "passed", label: "Unit tests", durationMs: 1500 },
+        { status: "passed", label: "Types", durationMs: 2500 },
+      ],
+      checksOmittedCount: 0,
+    },
+  })
+  const byKey: Record<string, { duration?: number }> = Object.fromEntries(
+    steps.map((step: { key: string; duration?: number }) => [step.key, step]),
+  )
+  // Worker started at minute 1 and recorded changes at minute 4.
+  expect(byKey.worker?.duration).toBe(3 * 60_000)
+  expect(byKey.checks?.duration).toBe(4000)
+  expect(model.formatDuration(byKey.worker?.duration ?? 0)).toBe("3 min 0 s")
+
+  const running = model.milestones(
+    { ...reviewRun, status: "running", patch: null, approvals: [], activity: reviewRun.activity.slice(0, 3) },
+    Date.parse(at(3)),
+  )
+  expect(running.find((step: { key: string }) => step.key === "worker")).toMatchObject({
+    state: "current",
+    duration: 2 * 60_000,
+  })
+})
+
+test("templates only suggest checks DAX accepts", async () => {
+  const { isWhitelistedVerificationCommand } = await import("@/tool/shell-whitelist")
+  expect(model.taskTemplates.length).toBeGreaterThan(2)
+  for (const template of model.taskTemplates) {
+    expect(template.task.length).toBeGreaterThan(3)
+    expect(template.paths.length).toBeGreaterThan(0)
+    for (const check of template.checks) expect(isWhitelistedVerificationCommand(check)).toBe(true)
+  }
+})
+
+test("lines, diffTotals, and recent scopes stay small and unique", () => {
+  expect(model.lines(" src/** \n\nsrc/**\ntest/**")).toEqual(["src/**", "test/**"])
+  expect(model.diffTotals(model.splitPatch(patch).files)).toEqual({ files: 2, added: 3, removed: 1, binary: 0 })
+  let recent: Array<{ paths: string[]; checks: string[] }> = []
+  for (let index = 0; index < 8; index++)
+    recent = model.addRecentScope(recent, { paths: [`p${index}`], checks: ["bun test"] })
+  expect(recent).toHaveLength(6)
+  expect(recent[0]?.paths).toEqual(["p7"])
+  recent = model.addRecentScope(recent, { paths: ["p3"], checks: ["bun test"] })
+  expect(recent[0]?.paths).toEqual(["p3"])
+  expect(recent.filter((item) => item.paths[0] === "p3")).toHaveLength(1)
+  expect(model.addRecentScope("not a list", { paths: ["a"], checks: ["b"] })).toEqual([{ paths: ["a"], checks: ["b"] }])
+})
+
+test("rankCommands prefers label prefixes and matches keywords", () => {
+  const commands = [
+    { label: "Open review queue" },
+    { label: "Next review" },
+    { label: "Review settings" },
+    { label: "Switch theme", keywords: "dark light" },
+  ]
+  expect(model.rankCommands("review", commands).map((command: { label: string }) => command.label)).toEqual([
+    "Review settings",
+    "Open review queue",
+    "Next review",
+  ])
+  expect(model.rankCommands("dark", commands).map((command: { label: string }) => command.label)).toEqual([
+    "Switch theme",
+  ])
+  expect(model.rankCommands("", commands)).toHaveLength(4)
+})

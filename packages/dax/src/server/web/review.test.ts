@@ -142,7 +142,10 @@ test("web review reads a project's durable worker review and serves the browser 
       'id="pane-switch"',
       'id="review-divider"',
       'id="milestones"',
-      'id="task-dialog"',
+      'id="scope-popover"',
+      'id="palette"',
+      'id="templates"',
+      'id="project-page"',
     ])
       expect(html).toContain(id)
     expect((await read("/review/review.js")).headers.get("content-type")).toContain("text/javascript")
