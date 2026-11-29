@@ -86,19 +86,58 @@ describe("worker run failure in the run projection", () => {
     }
   })
 
+  test("only worker runs carry a failure: other recorded workflow classes and runs without meta do not", async () => {
+    for (const metaClass of ["repo_analyze", null] as const) {
+      const { runId } = await sessionWorkerRun(workspace, home, "verification_changes_file", metaClass)
+      const snapshot = await inProject(() => RunGateway.getSnapshot(runId))
+      expect(snapshot.status).toBe("failed")
+      expect(snapshot.terminalReason).toBe("execution_error")
+      expect(snapshot.failure).toBeUndefined()
+      const show = await inProject(() => collectSessionShowSummary(runId))
+      expect(show.governed_run?.failure).toBeUndefined()
+    }
+  })
+
+  test("the message is redacted and bounded like the run inspector's operator-facing text", async () => {
+    const { runId } = await sessionWorkerRun(workspace, home, "worker_exits_with_secret_in_stderr")
+
+    const snapshot = await inProject(() => RunGateway.getSnapshot(runId))
+    expect(snapshot.failure?.code).toBe("execution_error")
+    const message = snapshot.failure!.message!
+    expect(message).toContain("worker codex exited 3")
+    expect(message).toContain("api_key=[REDACTED]")
+    expect(message).not.toContain("sk-ant-")
+    expect(message.length).toBe(512)
+    expect(message.endsWith("…")).toBeTrue()
+    // The run's own record is unchanged: only the public projection is bounded.
+    const show = await inProject(() => collectSessionShowSummary(runId))
+    expect(show.governed_run?.failure).toEqual(snapshot.failure)
+  })
+
   test("older and legacy run states: only a recorded failure code is shown, never an invented one", () => {
-    expect(failureFromRunState(null)).toBeUndefined()
-    expect(failureFromRunState({ status: "failed", error: null })).toBeUndefined()
-    expect(failureFromRunState({ status: "failed" })).toBeUndefined()
-    expect(failureFromRunState({ status: "completed", error: { code: "x", message: "y" } })).toBeUndefined()
+    expect(failureFromRunState(null, "worker_run")).toBeUndefined()
+    expect(failureFromRunState({ status: "failed", error: null }, "worker_run")).toBeUndefined()
+    expect(failureFromRunState({ status: "failed" }, "worker_run")).toBeUndefined()
+    expect(
+      failureFromRunState({ status: "completed", error: { code: "x", message: "y" } }, "worker_run"),
+    ).toBeUndefined()
     // Legacy run-state store shape: code and message.
-    expect(failureFromRunState({ status: "failed", error: { code: "worker_failed", message: "exited 7" } })).toEqual({
+    expect(
+      failureFromRunState({ status: "failed", error: { code: "worker_failed", message: "exited 7" } }, "worker_run"),
+    ).toEqual({
       code: "worker_failed",
       message: "exited 7",
     })
-    expect(failureFromRunState({ status: "failed", error: { code: "worker_failed", message: "" } })).toEqual({
+    expect(
+      failureFromRunState({ status: "failed", error: { code: "worker_failed", message: "" } }, "worker_run"),
+    ).toEqual({
       code: "worker_failed",
     })
+    // Not a worker run: nothing, even with a recorded error.
+    expect(
+      failureFromRunState({ status: "failed", error: { code: "x", message: "y" } }, "draft_and_approve"),
+    ).toBeUndefined()
+    expect(failureFromRunState({ status: "failed", error: { code: "x", message: "y" } }, undefined)).toBeUndefined()
     // An older snapshot without the field still parses.
     const older = RunSnapshot.parse({
       schemaVersion: "v1",

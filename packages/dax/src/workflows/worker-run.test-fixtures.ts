@@ -16,6 +16,7 @@ import { Instance } from "@/project/instance"
 import { Session } from "@/session"
 import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { writeContractIfNotStarted } from "@/execution/contract-guardian"
+import { writeRunMeta } from "@/execution/run-factory"
 
 export function fixtureHome(prefix: string) {
   const home = mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -82,13 +83,28 @@ export const workerResult = {
   reapedDescendants: false,
 }
 
-export type WorkerRunOutcome = "pending" | "approved" | "denied" | "verification_changes_file" | "latin1"
+export type WorkerRunOutcome =
+  | "pending"
+  | "approved"
+  | "denied"
+  | "verification_changes_file"
+  | "latin1"
+  | "worker_exits_with_secret_in_stderr"
+
+/** A worker stderr that holds a secret and is longer than the operator-facing bound. */
+export const NOISY_STDERR = `config api_key=sk-ant-${"a".repeat(24)} failed\n${"x".repeat(1500)}`
 
 /**
  * Create a real session, then run a real worker_run whose run id is that
  * session's id, so RunGateway snapshots and `session list`/`show` see it.
  */
-export async function sessionWorkerRun(workspace: string, home: string, outcome: WorkerRunOutcome) {
+export async function sessionWorkerRun(
+  workspace: string,
+  home: string,
+  outcome: WorkerRunOutcome,
+  /** The workflow class recorded in run meta, as RunFactory writes it; null writes no meta. */
+  metaWorkflowClass: string | null = "worker_run",
+) {
   const repo = newRepo(home)
   const session = await Instance.provide({ directory: workspace, fn: () => Session.create({ title: "worker run" }) })
   const runId = session.id
@@ -110,9 +126,23 @@ export async function sessionWorkerRun(workspace: string, home: string, outcome:
     createdAt: new Date().toISOString(),
     runtimePolicy: policy(),
   })
-  await Instance.provide({ directory: workspace, fn: () => writeContractIfNotStarted(runId, contract) })
+  await Instance.provide({
+    directory: workspace,
+    fn: async () => {
+      await writeContractIfNotStarted(runId, contract)
+      if (metaWorkflowClass !== null) {
+        await writeRunMeta(runId, {
+          sourceSystem: "cli",
+          contractId: contract.contractId,
+          workflowClass: metaWorkflowClass,
+        })
+      }
+    },
+  })
   WorkerRunEffects.set({
     async runWorker(_invocation, cwd) {
+      if (outcome === "worker_exits_with_secret_in_stderr")
+        return { ...workerResult, exitCode: 3, stderr: NOISY_STDERR }
       if (outcome === "latin1") writeFileSync(path.join(cwd, "src", "legacy.txt"), Buffer.from("caf\xe9\n", "latin1"))
       else writeFileSync(path.join(cwd, "src", "sub.ts"), "export const sub = (a: number, b: number) => a - b\n")
       return workerResult

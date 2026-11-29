@@ -2645,6 +2645,11 @@ export type WorkflowSummaryV1 = {
     | "contract_mutation"
 }
 
+export type RunFailureV1 = {
+  code: string
+  message?: string
+}
+
 export type RunSnapshotV1 = {
   schemaVersion: "v1"
   authority: "dax" | "dax-state-machine" | "dax-legacy"
@@ -2674,6 +2679,7 @@ export type RunSnapshotV1 = {
     | "permission_denied"
     | "timeout"
     | "contract_mutation"
+  failure?: RunFailureV1
   metadata?: {
     [key: string]: unknown
   }

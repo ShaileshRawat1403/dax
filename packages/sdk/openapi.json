@@ -17921,6 +17921,20 @@
           "trustPosture"
         ]
       },
+      "RunFailureV1": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
       "RunSnapshotV1": {
         "type": "object",
         "properties": {
@@ -18010,6 +18024,9 @@
               "timeout",
               "contract_mutation"
             ]
+          },
+          "failure": {
+            "$ref": "#/components/schemas/RunFailureV1"
           },
           "metadata": {
             "type": "object",

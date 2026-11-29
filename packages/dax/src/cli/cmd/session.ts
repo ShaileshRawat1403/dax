@@ -26,7 +26,7 @@ import { buildAuditSummary, type AuditPosture, type AuditSummary } from "./audit
 import { renderTable } from "@/util/table"
 import { getProjectedRunState, getRunAuthority, projectRunStateFromEvents } from "@/state/events/run-event-store"
 import type { RunState as ProjectedRunState } from "@/state/events/run-reducer"
-import { failureFromRunState, RunGateway } from "@/server/run-gateway"
+import { RunGateway } from "@/server/run-gateway"
 
 function pagerCmd(): string[] {
   const lessOptions = ["-R", "-S"]
@@ -651,7 +651,8 @@ export async function collectSessionShowSummary(sessionID: string): Promise<Sess
             verification: governedRunVerification(governedState),
             receipt_count: governedState.governance.verification.receiptIds.length,
             pending_approval_ids: governedState.pendingApprovalIds,
-            ...(failureFromRunState(governedState) ? { failure: failureFromRunState(governedState) } : {}),
+            // The same bounded, redacted, worker-only field the run snapshot serves.
+            ...(snapshot?.failure ? { failure: snapshot.failure } : {}),
             ...(governedState.draft
               ? {
                   draft: {

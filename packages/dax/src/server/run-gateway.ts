@@ -1,4 +1,6 @@
 import { Bus } from "@/bus"
+import { boundedText } from "@/server/run-inspector-projection"
+import { redactEvidenceText } from "@/worker/evidence-redaction"
 import { getProjectedRunState, getRunAuthority, hasRunEvents, readRunEvents } from "@/state/events/run-event-store"
 import { Instance } from "@/project/instance"
 import { Session } from "@/session"
@@ -174,14 +176,26 @@ function extractTerminalReason(events: RunEvent[]): WorkflowTerminalReason | und
   return undefined
 }
 
-/** The failure a failed run recorded, if any; never invented for runs that recorded none. */
+/**
+ * The failure a failed worker run recorded, for the public run snapshot.
+ *
+ * Only worker runs (workflowClass worker_run) carry it, and only when the run
+ * failed and recorded an error; nothing is invented for runs that recorded
+ * none. The message follows the operator-facing policy of the run inspector
+ * projection: secrets are redacted as in verification evidence, then the text
+ * is bounded to 512 characters. A worker's own stderr can be part of the
+ * recorded message, so this matters on a public read surface.
+ */
 export function failureFromRunState(
   runState: { status: string; error?: { code?: string; message?: string } | null } | null | undefined,
+  workflowClass: string | undefined,
 ): { code: string; message?: string } | undefined {
+  if (workflowClass !== "worker_run") return undefined
   if (!runState || runState.status !== "failed" || !runState.error?.code) return undefined
+  const message = boundedText(runState.error.message ? redactEvidenceText(runState.error.message) : undefined)
   return {
-    code: runState.error.code,
-    ...(runState.error.message ? { message: runState.error.message } : {}),
+    code: boundedText(runState.error.code)!,
+    ...(message ? { message } : {}),
   }
 }
 
@@ -1211,7 +1225,7 @@ export namespace RunGateway {
         },
         workflow: buildWorkflowSummary(meta?.workflowClass, runState),
         terminalReason: terminalReasonFromRunState(runState),
-        failure: failureFromRunState(runState),
+        failure: failureFromRunState(runState, meta?.workflowClass),
         metadata: meta,
         lastEvent: lastCanonicalEvent
           ? {
@@ -1363,7 +1377,7 @@ export namespace RunGateway {
       },
       workflow: buildWorkflowSummary(meta?.workflowClass, runState),
       terminalReason: extractTerminalReason(events) ?? terminalReasonFromRunState(runState),
-      failure: failureFromRunState(runState),
+      failure: failureFromRunState(runState, meta?.workflowClass),
       metadata: meta as Record<string, any>,
       lastEvent:
         events.at(-1) !== undefined
