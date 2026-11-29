@@ -92,7 +92,8 @@ test("runtime tool approvals are listed read-only with shared risk, redacted, fo
     expect(data.items.find((item: { runId: string }) => item.runId === outside)).toMatchObject({
       action: "Open a folder outside the project",
       risk: { level: "privacy", label: "Privacy-sensitive" },
-      detail: "/home/someone/.aws/*",
+      // Outside the project and the home folder only the last part is shown.
+      detail: "…/.aws/*",
     })
     expect(JSON.stringify(data)).not.toContain("very-private-token")
 

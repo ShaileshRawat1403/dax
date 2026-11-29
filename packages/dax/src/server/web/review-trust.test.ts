@@ -75,7 +75,7 @@ test("project trust shows withheld counts to everyone, names only when signed in
     expect(signedIn.trust).toMatchObject({
       state: "withheld",
       names: {
-        plugins: ["git+https://example.invalid/team/audit-plugin.git"],
+        plugins: ["git+https://[REDACTED]@example.invalid/team/audit-plugin.git"],
         mcp: ["local-db"],
         tools: ["deploy.ts"],
       },

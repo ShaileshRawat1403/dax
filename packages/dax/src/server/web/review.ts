@@ -18,7 +18,8 @@ import { RunGateway } from "../run-gateway"
 import { streamInstanceEvents } from "../instance-events"
 import { WebChatRoutes } from "./chat.review"
 import { WebExtensionRoutes } from "./extensions.review"
-import { presentInspector, redactAllForBrowser } from "./inspector.review"
+import { presentInspector } from "./inspector.review"
+import { createBrowserSafe, type BrowserSafe } from "./browser-safe.review"
 import { presentPreflight, tuiPolicyProfile } from "./preflight.review"
 import { runtimeApprovals } from "./runtime-approvals.review"
 import { compile } from "@/execution/compiler"
@@ -52,10 +53,22 @@ const launchInput = z
   .strict()
 
 /**
+ * The shared redaction step for this request: credentials removed, paths made
+ * project- or home-relative. A passwordless server gets the strictest form.
+ */
+async function browserSafe(): Promise<BrowserSafe> {
+  const signedIn = Boolean((await getSecrets()).serverPassword)
+  return createBrowserSafe({
+    audience: signedIn ? "operator" : "public",
+    projectRoots: [Instance.worktree, Instance.directory],
+  })
+}
+
+/**
  * Project trust as the browser may see it. Counts are always shown; names only
  * to an authenticated operator, and never full paths or file contents.
  */
-async function projectTrust(signedIn: boolean) {
+async function projectTrust(signedIn: boolean, safe: BrowserSafe) {
   const root = ProjectTrust.root(Instance.worktree, Instance.directory)
   // Loading config records the withheld set for this working directory; the
   // trust record itself is kept per trust root.
@@ -64,10 +77,7 @@ async function projectTrust(signedIn: boolean) {
   const command = "dax trust"
   if (!withheld) return { state: "unknown" as const, command }
   const plugins = [
-    // A package specifier can carry credentials in a URL; never send them.
-    ...withheld.plugins
-      .filter((plugin) => !plugin.startsWith("file://"))
-      .map((plugin) => plugin.replace(/\/\/[^/@\s]*@/g, "//")),
+    ...withheld.plugins.filter((plugin) => !plugin.startsWith("file://")),
     ...withheld.pluginFiles.map((entry) => path.basename(ProjectTrust.describeToolEntry(entry).file)),
   ]
   const tools = withheld.tools.map((entry) => path.basename(ProjectTrust.describeToolEntry(entry).file))
@@ -83,7 +93,8 @@ async function projectTrust(signedIn: boolean) {
     command,
     counts,
     incomplete,
-    ...(signedIn ? { names: { plugins, mcp: [...withheld.mcp], install, tools } } : {}),
+    // Package specifiers can carry credentials in URLs; the shared step removes them.
+    ...(signedIn ? { names: safe.deep({ plugins, mcp: [...withheld.mcp], install, tools }) } : {}),
   }
 }
 
@@ -157,7 +168,7 @@ export function WebReviewRoutes() {
       // extension inventory they are shown only to an authenticated operator.
       if (!(await getSecrets()).serverPassword)
         return c.json({ error: "Runtime approvals are shown when the local server is authenticated." }, 403)
-      return c.json(await runtimeApprovals())
+      return c.json(await runtimeApprovals(await browserSafe()))
     })
     .get("/account", async (c) => {
       const { serverPassword, serverUsername } = await getSecrets()
@@ -173,7 +184,7 @@ export function WebReviewRoutes() {
         git: Instance.project.vcs === "git",
         canStartRuns: canWrite,
         canChat: canWrite,
-        trust: await projectTrust(canWrite),
+        trust: await projectTrust(canWrite, await browserSafe()),
       })
     })
     .post("/runs", async (c) => {
@@ -211,13 +222,18 @@ export function WebReviewRoutes() {
       const parsed = launchInput.safeParse(await c.req.json().catch(() => null))
       if (!parsed.success) return c.json({ error: "Enter a task, write scope, and verification commands." }, 400)
       let request
+      const safe = await browserSafe()
       try {
         request = buildGovernedWorkerRunRequest({ ...parsed.data, repoPath: Instance.worktree })
       } catch (error) {
-        return c.json({ error: error instanceof Error ? error.message : "DAX could not validate this task." }, 400)
+        // The message can quote the rejected command back; send it through the shared step.
+        return c.json(
+          { error: safe.text(error instanceof Error ? error.message : "DAX could not validate this task.") },
+          400,
+        )
       }
       const compiled = compile({ request })
-      return c.json(presentPreflight(request, compiled, await tuiPolicyProfile()))
+      return c.json(safe.deep(presentPreflight(request, compiled, await tuiPolicyProfile())))
     })
     .get("/runs", async (c) => c.json(await RunGateway.getOverview(50, "worker_run", Instance.containsPath)))
     .get("/runs/:id", async (c) => {
@@ -226,10 +242,11 @@ export function WebReviewRoutes() {
       try {
         const review = await RunGateway.getWorkerReview(parsed.data, Instance.containsPath)
         if (review.kind !== "worker_review") return c.json(review)
-        // The patch is what the operator reviews, so it is shown as recorded.
-        // Commands, check output and messages are redacted before they leave.
-        const { patch, ...evidence } = review
-        return c.json({ ...redactAllForBrowser(evidence), patch })
+        // The patch is what the operator reviews and `repository` names the
+        // project the workspace already shows; both predate this branch and are
+        // sent as recorded. Every other field passes through the shared step.
+        const { patch, repository, ...evidence } = review
+        return c.json({ ...(await browserSafe()).deep(evidence), repository, patch })
       } catch (error) {
         if (error instanceof Storage.NotFoundError || error instanceof Session.IdentityMismatchError)
           return c.json({ error: "Run not found in this project." }, 404)
@@ -243,7 +260,7 @@ export function WebReviewRoutes() {
         // Canonical events are stored by run ID; confirm the run belongs to this project first.
         const session = await Session.get(parsed.data)
         if (!Instance.containsPath(session.directory)) throw new Session.IdentityMismatchError(parsed.data)
-        return c.json(presentInspector(await RunGateway.getInspectorProjection(parsed.data)))
+        return c.json(presentInspector(await RunGateway.getInspectorProjection(parsed.data), await browserSafe()))
       } catch (error) {
         if (error instanceof Storage.NotFoundError || error instanceof Session.IdentityMismatchError)
           return c.json({ error: "Run not found in this project." }, 404)

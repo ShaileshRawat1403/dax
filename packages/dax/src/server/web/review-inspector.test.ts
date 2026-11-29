@@ -16,7 +16,7 @@ import {
 import { setLaunchDirectory } from "../directory-boundary"
 import { configureTransport } from "../transport-security"
 import { Server } from "../server"
-import { redactForBrowser } from "./inspector.review"
+import { createBrowserSafe } from "./browser-safe.review"
 
 const envSecret = "fixture-env-secret-value-4815162342"
 const secrets = [
@@ -39,12 +39,13 @@ test("browser redaction removes tokens, bearer values, URL credentials, env assi
     `MY_SERVICE_KEY='s3cr3t-api-value' bun run deploy`,
     "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
   ].join("\n")
-  const redacted = redactForBrowser(text, env)
+  const safe = createBrowserSafe({ audience: "public", projectRoots: [], home: "/home/fixture", env })
+  const redacted = safe.text(text)
   for (const secret of secrets.slice(0, 6)) expect(redacted).not.toContain(secret)
   expect(redacted).toContain("bun test")
   expect(redacted).toContain("postgres://[REDACTED]@db.internal/app")
   expect(redacted).toContain("[REDACTED PRIVATE KEY]")
-  expect(redactForBrowser("src/token-store.ts changed", env)).toBe("src/token-store.ts changed")
+  expect(safe.text("src/token-store.ts changed")).toBe("src/token-store.ts changed")
 })
 
 test("the inspector read-out shows intent, limits, evidence, approvals and timeline without secrets", async () => {

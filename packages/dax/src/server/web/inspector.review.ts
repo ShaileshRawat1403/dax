@@ -1,37 +1,13 @@
 import type { RunInspectorReadResultV1 } from "../run-inspector-projection"
-import { redactDeep, redactEvidenceText } from "@/worker/evidence-redaction"
+import { createBrowserSafe, type BrowserSafe } from "./browser-safe.review"
 
 // Shapes the canonical inspector projection for the browser. Only fields the
-// Inspector tab shows leave the server, and every string passes through
-// redaction first: secrets never reach the browser.
+// Inspector tab shows leave the server, and the whole result passes through
+// the shared browser-safe step: no credentials and no absolute paths.
 
-const URL_CREDENTIALS = /(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s:@]+(?::[^/\s@]*)?@/gi
-const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g
-// `NAME=value` where the name says the value is secret: covers env prefixes on commands.
-const ENV_ASSIGNMENT =
-  /\b([A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH)[A-Z0-9_]*=)("[^"]*"|'[^']*'|\S+)/g
-
-/** Redaction for any text the web workspace shows from run evidence. */
-export function redactForBrowser(value: string, env?: NodeJS.ProcessEnv): string {
-  return redactEvidenceText(value, env)
-    .replace(PRIVATE_KEY, "[REDACTED PRIVATE KEY]")
-    .replace(URL_CREDENTIALS, "$1[REDACTED]@")
-    .replace(ENV_ASSIGNMENT, "$1[REDACTED]")
-}
-
-/** Applies browser redaction to every string in a structure. */
+/** The shared browser-safe step in its strictest form, for callers without a request. */
 export function redactAllForBrowser<T>(value: T, env?: NodeJS.ProcessEnv): T {
-  const walked = redactDeep(value, env)
-  const visit = (item: unknown): unknown => {
-    if (typeof item === "string") return redactForBrowser(item, env)
-    if (Array.isArray(item)) return item.map(visit)
-    if (item && typeof item === "object")
-      return Object.fromEntries(
-        Object.entries(item as Record<string, unknown>).map(([key, entry]) => [key, visit(entry)]),
-      )
-    return item
-  }
-  return visit(walked) as T
+  return createBrowserSafe({ audience: "public", projectRoots: [], env }).deep(value)
 }
 
 const words = (value: string) => value.replaceAll("_", " ")
@@ -40,7 +16,7 @@ function list(values: string[], omittedCount = 0) {
   return { values, omittedCount }
 }
 
-export function presentInspector(result: RunInspectorReadResultV1, env?: NodeJS.ProcessEnv) {
+export function presentInspector(result: RunInspectorReadResultV1, safe: BrowserSafe) {
   if (result.kind !== "canonical") return { kind: result.kind, reason: result.reason }
   const contract = result.contract
   const invocations = result.durableAuthorization.items
@@ -158,5 +134,5 @@ export function presentInspector(result: RunInspectorReadResultV1, env?: NodeJS.
       ...(result.completion.integrityWarning ? [words(result.completion.integrityWarning)] : []),
     ],
   }
-  return redactAllForBrowser(presented, env)
+  return safe.deep(presented)
 }

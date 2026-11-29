@@ -5,7 +5,7 @@ import { Instance } from "@/project/instance"
 import { Session } from "@/session"
 import { MessageV2 } from "@/session/message-v2"
 import { RunGateway } from "../run-gateway"
-import { redactForBrowser } from "./inspector.review"
+import type { BrowserSafe } from "./browser-safe.review"
 import { tuiPolicyProfile } from "./preflight.review"
 
 // Pending runtime tool approvals for the web workspace. Read only: the browser
@@ -73,7 +73,7 @@ function detail(request: PermissionRequest, input: Record<string, unknown>) {
   return text.length > 300 ? `${text.slice(0, 299)}…` : text
 }
 
-export async function runtimeApprovals() {
+export async function runtimeApprovals(safe: BrowserSafe) {
   const profile = (await tuiPolicyProfile()) ?? "balanced"
   const pending = (await Permission.list()) as PermissionRequest[]
   const items = []
@@ -85,12 +85,12 @@ export async function runtimeApprovals() {
     const canonical = await RunGateway.getApprovals(request.sessionID)
       .then((approvals) => approvals.find((approval) => approval.context?.originalPermissionId === request.id))
       .catch(() => undefined)
-    const shown = redactForBrowser(detail(request, input))
-    const why = redactForBrowser(risk.reason)
+    const shown = safe.text(detail(request, input))
+    const why = safe.text(risk.reason)
     items.push({
       id: request.id,
       runId: request.sessionID,
-      title: session.title,
+      title: safe.text(session.title),
       createdAt: request.createdAt,
       action: actions[request.permission] ?? `Use ${request.permission.replaceAll("_", " ")}`,
       // A policy gate's reason is its only pattern; show it once.
@@ -99,7 +99,7 @@ export async function runtimeApprovals() {
         level: risk.level,
         label: levels[risk.level],
         reason: why,
-        suggestion: risk.suggestion ? redactForBrowser(risk.suggestion) : undefined,
+        suggestion: risk.suggestion ? safe.text(risk.suggestion) : undefined,
       },
       decide: {
         tui: "Open this session in the DAX TUI and answer in its approvals pane.",
