@@ -6,6 +6,7 @@ import { cmd } from "./cmd"
 import { bootstrap } from "../bootstrap"
 import { UI } from "../ui"
 import { RunGateway } from "../../server/run-gateway"
+import type { RunSnapshot } from "../../server/run-contract"
 import { ExternalWorkerId, missingWorkerAuthEnv } from "../../worker/worker-adapter"
 import { buildEgressAllowlist } from "../../worker/egress-allowlist"
 import { detectChecks } from "../../sdlc/check-catalog"
@@ -91,6 +92,24 @@ export function renderVetoCard(opts: {
     lines.push(`Verify:       ${opts.verification.join(", ")}  [${opts.sources.verification}]`)
   lines.push(sep, "Press Enter to start the run, Ctrl-C to abort.")
   return lines.join(EOL)
+}
+
+/**
+ * What `dax worker run` prints when the run ends. The first line keeps the
+ * coarse terminalReason as before; a failed run that recorded its own failure
+ * adds that code and message. Older runs without one print only the first line.
+ */
+export function terminalRunLines(snapshot: Pick<RunSnapshot, "status" | "terminalReason" | "failure">): string[] {
+  const reason = snapshot.terminalReason ? ` (${snapshot.terminalReason})` : ""
+  return [
+    `Run ${snapshot.status}${reason}.`,
+    ...(snapshot.failure
+      ? [
+          `Failure code: ${snapshot.failure.code}`,
+          ...(snapshot.failure.message ? [`Failure: ${snapshot.failure.message}`] : []),
+        ]
+      : []),
+  ]
 }
 
 /** Resolves true on Enter/any key, false on Ctrl-C. */
@@ -408,7 +427,7 @@ export const WorkerCommand = cmd({
               if (["completed", "failed", "cancelled"].includes(snapshot.status)) {
                 const reason = snapshot.terminalReason ? ` (${snapshot.terminalReason})` : ""
                 spinner.stop(`Run ${snapshot.status}${reason}`, snapshot.status === "completed" ? 0 : 1)
-                UI.println(`${EOL}Run ${snapshot.status}${reason}.`)
+                UI.println(EOL + terminalRunLines(snapshot).join(EOL))
                 if (snapshot.status !== "completed") process.exitCode = 1
                 return
               }

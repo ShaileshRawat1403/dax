@@ -1,0 +1,141 @@
+/**
+ * Shared fixtures for worker_run tests that need a real session, a real
+ * repository and the real workflow (capture, pinning, approval, resume), with
+ * only the worker process and the verification command scripted.
+ * Importers must load "./registry" first (existing circular import).
+ */
+import os from "os"
+import path from "path"
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs"
+import { WorkerRunEffects, type WorkerRunWorkflow } from "./worker-run"
+import { createWorkflow } from "./registry"
+import { firstEventByType, runWorkflowAndCaptureEvents } from "./workflow-event-harness"
+import { ExecutionContract, type RuntimePolicy } from "@/execution/execution-contract"
+import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
+import { Instance } from "@/project/instance"
+import { Session } from "@/session"
+import { ApprovalTransitions } from "@/approval/approval-transitions"
+import { writeContractIfNotStarted } from "@/execution/contract-guardian"
+
+export function fixtureHome(prefix: string) {
+  const home = mkdtempSync(path.join(os.tmpdir(), prefix))
+  const workspace = path.join(home, "workspace")
+  mkdirSync(workspace, { recursive: true })
+  return { home, workspace }
+}
+
+export function git(cwd: string, ...args: string[]): string {
+  const result = Bun.spawnSync(["git", "-C", cwd, "-c", "user.email=t@t", "-c", "user.name=t", ...args])
+  if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.toString()}`)
+  return result.stdout.toString().trim()
+}
+
+export function newRepo(home: string): string {
+  const repo = path.join(mkdtempSync(path.join(home, "repo-")), "repo")
+  mkdirSync(path.join(repo, "src"), { recursive: true })
+  git(repo, "init", "-q", "-b", "main")
+  writeFileSync(path.join(repo, "src", "math.ts"), "export const add = (a: number, b: number) => a + b\n")
+  git(repo, "add", "-A")
+  git(repo, "commit", "-q", "-m", "init")
+  return repo
+}
+
+export function passed(check: CheckDefinition): CheckResult {
+  const now = new Date().toISOString()
+  return {
+    id: check.id,
+    kind: check.kind,
+    label: check.label,
+    command: [check.command, ...check.args].join(" "),
+    cwd: check.cwd,
+    required: check.required,
+    risk: check.risk,
+    exitCode: 0,
+    status: "passed",
+    startedAt: now,
+    finishedAt: now,
+    durationMs: 1,
+    stdoutPreview: "",
+    stderrPreview: "",
+  }
+}
+
+function policy(): RuntimePolicy {
+  return {
+    scope: { targetFiles: ["src/**"], targetSubsystems: [], avoidAreas: [] },
+    budgets: { maxFilesTouched: 8, maxMutatingCommands: 6, maxApprovalRequests: 4, maxRepeatedFailures: 3 },
+    postconditions: { verificationRequired: true, validationPlan: [], validationCommands: ["bun test"] },
+    sensitivity: { sensitivePatterns: [], forbiddenPatterns: [] },
+    provenance: {
+      writeScope: "operator-confirmed",
+      forbiddenPaths: "operator-authored",
+      verification: "operator-authored",
+    },
+  }
+}
+
+export const workerResult = {
+  exitCode: 0,
+  stdout: "ok",
+  stderr: "",
+  sandboxProvider: "bwrap" as const,
+  reapedDescendants: false,
+}
+
+export type WorkerRunOutcome = "pending" | "approved" | "denied" | "verification_changes_file" | "latin1"
+
+/**
+ * Create a real session, then run a real worker_run whose run id is that
+ * session's id, so RunGateway snapshots and `session list`/`show` see it.
+ */
+export async function sessionWorkerRun(workspace: string, home: string, outcome: WorkerRunOutcome) {
+  const repo = newRepo(home)
+  const session = await Instance.provide({ directory: workspace, fn: () => Session.create({ title: "worker run" }) })
+  const runId = session.id
+  const contract = ExecutionContract.parse({
+    schemaVersion: "v1",
+    contractId: `ctr_${runId}`,
+    runId,
+    workflowClass: "worker_run",
+    intent: "Add a sub helper",
+    executionMode: "approval_gated",
+    riskLevel: "medium",
+    toolAllowlist: [],
+    toolBlocklist: [],
+    approvalPolicy: { mode: "approval_gated", toolCategories: ["edit"] },
+    expectedOutputs: [{ type: "patch", description: "a kernel-computed patch" }],
+    timeoutMs: 60_000,
+    providerHint: "worker:codex",
+    repoPath: repo,
+    createdAt: new Date().toISOString(),
+    runtimePolicy: policy(),
+  })
+  await Instance.provide({ directory: workspace, fn: () => writeContractIfNotStarted(runId, contract) })
+  WorkerRunEffects.set({
+    async runWorker(_invocation, cwd) {
+      if (outcome === "latin1") writeFileSync(path.join(cwd, "src", "legacy.txt"), Buffer.from("caf\xe9\n", "latin1"))
+      else writeFileSync(path.join(cwd, "src", "sub.ts"), "export const sub = (a: number, b: number) => a - b\n")
+      return workerResult
+    },
+    async runVerification(check) {
+      if (outcome === "verification_changes_file") writeFileSync(path.join(check.cwd, "src", "generated.txt"), "x\n")
+      return passed(check)
+    },
+  })
+  const result = await runWorkflowAndCaptureEvents({ workflowClass: "worker_run", contract, directory: workspace })
+  if (outcome === "approved" || outcome === "denied") {
+    const approvalId = (firstEventByType(result.events, "approval_requested")!.payload as { approvalId: string })
+      .approvalId
+    await Instance.provide({
+      directory: workspace,
+      fn: async () => {
+        if (outcome === "approved") await ApprovalTransitions.approve(runId, approvalId, "tester")
+        else await ApprovalTransitions.deny(runId, approvalId, "tester")
+        const workflow = createWorkflow("worker_run", { runId, contract }) as WorkerRunWorkflow
+        await workflow.resumeAfterApproval(approvalId, outcome === "approved" ? "approved" : "denied")
+      },
+    })
+  }
+  WorkerRunEffects.reset()
+  return { repo, runId, session }
+}

@@ -174,6 +174,17 @@ function extractTerminalReason(events: RunEvent[]): WorkflowTerminalReason | und
   return undefined
 }
 
+/** The failure a failed run recorded, if any; never invented for runs that recorded none. */
+export function failureFromRunState(
+  runState: { status: string; error?: { code?: string; message?: string } | null } | null | undefined,
+): { code: string; message?: string } | undefined {
+  if (!runState || runState.status !== "failed" || !runState.error?.code) return undefined
+  return {
+    code: runState.error.code,
+    ...(runState.error.message ? { message: runState.error.message } : {}),
+  }
+}
+
 function terminalReasonFromRunState(
   runState: { status: string; error?: { code?: string } | null } | null | undefined,
 ): WorkflowTerminalReason | undefined {
@@ -1200,6 +1211,7 @@ export namespace RunGateway {
         },
         workflow: buildWorkflowSummary(meta?.workflowClass, runState),
         terminalReason: terminalReasonFromRunState(runState),
+        failure: failureFromRunState(runState),
         metadata: meta,
         lastEvent: lastCanonicalEvent
           ? {
@@ -1351,6 +1363,7 @@ export namespace RunGateway {
       },
       workflow: buildWorkflowSummary(meta?.workflowClass, runState),
       terminalReason: extractTerminalReason(events) ?? terminalReasonFromRunState(runState),
+      failure: failureFromRunState(runState),
       metadata: meta as Record<string, any>,
       lastEvent:
         events.at(-1) !== undefined

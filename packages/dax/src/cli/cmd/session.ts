@@ -25,7 +25,7 @@ import type { WriteGovernanceStatus, WriteOutcome, WriteRiskBucket } from "@/gov
 import { buildAuditSummary, type AuditPosture, type AuditSummary } from "./audit"
 import { renderTable } from "@/util/table"
 import { getProjectedRunState } from "@/state/events/run-event-store"
-import { RunGateway } from "@/server/run-gateway"
+import { failureFromRunState, RunGateway } from "@/server/run-gateway"
 
 function pagerCmd(): string[] {
   const lessOptions = ["-R", "-S"]
@@ -105,6 +105,8 @@ export type SessionShowSummary = {
     verification: "passed" | "failed" | "incomplete"
     receipt_count: number
     pending_approval_ids: string[]
+    /** The failure the run recorded, if it failed with one (same source as the run snapshot). */
+    failure?: { code: string; message?: string }
     draft?: {
       type: string
       content: string
@@ -567,6 +569,7 @@ export async function collectSessionShowSummary(sessionID: string): Promise<Sess
               : "incomplete",
             receipt_count: governedState.governance.verification.receiptIds.length,
             pending_approval_ids: governedState.pendingApprovalIds,
+            ...(failureFromRunState(governedState) ? { failure: failureFromRunState(governedState) } : {}),
             ...(governedState.draft
               ? {
                   draft: {
@@ -813,6 +816,12 @@ export function formatSessionShowSummary(summary: SessionShowSummary) {
         ["Lifecycle", governedRun.status.replaceAll("_", " ")],
         ["Verification", `${governedRun.verification} (${governedRun.receipt_count} receipt${governedRun.receipt_count === 1 ? "" : "s"})`],
         ["Pending approvals", governedRun.pending_approval_ids.join(", ") || "none"],
+        ...(governedRun.failure
+          ? [
+              ["Failure code", governedRun.failure.code],
+              ...(governedRun.failure.message ? [["Failure", governedRun.failure.message]] : []),
+            ]
+          : []),
       ]),
       ...(governedRun.draft ? ["", `Draft (${governedRun.draft.type})`, governedRun.draft.content] : []),
     ].join(EOL)
