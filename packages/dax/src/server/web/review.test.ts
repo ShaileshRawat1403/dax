@@ -303,7 +303,8 @@ test("web review reads a project's durable worker review and serves the browser 
       try {
         expect(await (await readOperator("extensions")).json()).toEqual({
           plugins: [{ name: "my-plugin.js", kind: "Configured" }],
-          servers: [{ name: "fixture", status: "failed" }],
+          manage: { available: true, file: "dax.json", version: "absent" },
+          servers: [{ name: "fixture", status: "failed", scope: "inherited", editable: false }],
           skills: [{ name: "fixture", description: "Review a patch" }],
         })
         const changeConnection = (body: object, origin?: string) =>

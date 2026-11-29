@@ -3146,3 +3146,136 @@ button.tray-chip[aria-expanded="true"] {
     display: none;
   }
 }
+
+/* MCP server editor */
+.extension-editor-wrap {
+  display: grid;
+  gap: 12px;
+  padding-top: 8px;
+}
+.extension-editor {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.extension-editor[hidden],
+.extension-confirm[hidden],
+.extension-feedback[hidden] {
+  display: none;
+}
+.extension-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+.extension-field-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.extension-type,
+.extension-secrets {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.extension-type {
+  grid-template-columns: repeat(auto-fit, minmax(140px, max-content));
+  column-gap: 18px;
+}
+.extension-type legend,
+.extension-secrets legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.extension-type-option,
+.extension-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.extension-type-option input:disabled + * {
+  opacity: 0.6;
+}
+.extension-secret-list {
+  display: grid;
+  gap: 8px;
+}
+.extension-secret-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.extension-secrets > .text-button {
+  justify-self: start;
+}
+.extension-args {
+  resize: vertical;
+  font: 12.5px/1.5 var(--mono);
+}
+.extension-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.extension-actions .extension-danger {
+  margin-left: auto;
+}
+.button.extension-danger {
+  color: var(--bad);
+}
+.button.extension-danger:hover {
+  background: var(--bad-soft);
+}
+.extension-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.extension-confirm {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.extension-command {
+  max-height: 160px;
+}
+.extension-scope {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.extension-scope[data-scope="project"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.extensions-wide > .extension-item-head .hint {
+  flex: 1 1 260px;
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .extension-secret-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .extension-secret-row > input:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .extension-actions .extension-danger {
+    margin-left: 0;
+  }
+}

@@ -159,6 +159,7 @@ async function read(path, signal, body) {
     const detail = await response.json().catch(() => undefined)
     const error = new Error(detail?.error || `DAX could not load this data (HTTP ${response.status}).`)
     error.status = response.status
+    error.code = detail?.code
     throw error
   }
   return response.json()
@@ -937,6 +938,315 @@ const connectionLabels = {
   failed: "Connection failed",
   needs_auth: "Sign-in required",
   needs_client_registration: "Registration required",
+  needs_trust: "Needs project trust",
+  pending: "Not started",
+}
+
+// Set from the inventory response. Holds the config file and the version the
+// editor's changes are based on, or why project servers cannot be managed.
+let mcpManage = { available: false, reason: "Loading…" }
+
+function shellQuote(part) {
+  return /^[A-Za-z0-9_\-./:=@%+,]+$/.test(part) ? part : "'" + part.replaceAll("'", "'\\''") + "'"
+}
+
+function editorField(title, field, help) {
+  const label = node("label", undefined, "extension-field")
+  label.append(node("span", title, "extension-field-title"), field)
+  if (help) label.append(node("span", help, "hint"))
+  return label
+}
+
+function textInput(value = "", placeholder = "") {
+  const input = node("input", undefined, "skill-search")
+  input.value = value
+  input.placeholder = placeholder
+  input.autocomplete = "off"
+  input.spellcheck = false
+  return input
+}
+
+/**
+ * Header or environment rows. Saved values are never sent to the browser; a
+ * saved row with an empty field keeps its value, and typing replaces it.
+ */
+function secretRows(kind, saved = []) {
+  const noun = kind === "header" ? "header" : "variable"
+  const wrap = node("fieldset", undefined, "extension-secrets")
+  wrap.append(node("legend", kind === "header" ? "Headers" : "Environment variables", "extension-field-title"))
+  wrap.append(
+    node(
+      "p",
+      "Project config lives in your repository, so values must reference your environment, for example " +
+        (kind === "header" ? "Bearer {env:API_TOKEN}." : "{env:API_TOKEN}."),
+      "hint",
+    ),
+  )
+  const list = node("div", undefined, "extension-secret-list")
+  const rows = []
+  function addRow(entry) {
+    const row = node("div", undefined, "extension-secret-row")
+    const name = textInput(entry?.name ?? "", kind === "header" ? "Authorization" : "API_TOKEN")
+    name.setAttribute("aria-label", (kind === "header" ? "Header" : "Variable") + " name")
+    name.readOnly = Boolean(entry)
+    const value = textInput(entry && !entry.masked ? (entry.value ?? "") : "", "{env:API_TOKEN}")
+    value.setAttribute("aria-label", (entry?.name ?? "New " + noun) + " value")
+    if (entry?.masked) value.placeholder = "Saved value hidden. Leave blank to keep it."
+    const remove = node("button", "Remove", "text-button")
+    remove.type = "button"
+    remove.setAttribute("aria-label", "Remove " + noun + (entry ? " " + entry.name : ""))
+    const record = { row, name, value, saved: entry }
+    remove.addEventListener("click", () => {
+      rows.splice(rows.indexOf(record), 1)
+      row.remove()
+    })
+    row.append(name, value, remove)
+    list.append(row)
+    rows.push(record)
+    return record
+  }
+  for (const entry of saved) addRow(entry)
+  const add = node("button", kind === "header" ? "Add header" : "Add variable", "text-button")
+  add.type = "button"
+  add.addEventListener("click", () => addRow().name.focus())
+  wrap.append(list, add)
+  return {
+    element: wrap,
+    read() {
+      return rows
+        .filter(({ name, value, saved }) => saved || name.value.trim() || value.value.trim())
+        .map(({ name, value, saved }) =>
+          saved?.masked && !value.value
+            ? { name: saved.name, keep: true }
+            : { name: name.value.trim(), value: value.value },
+        )
+    },
+  }
+}
+
+function connectionEditor(server, done) {
+  const editing = Boolean(server)
+  const form = node("form", undefined, "extension-editor")
+  form.noValidate = true
+  const name = textInput(server?.name ?? "", "docs")
+  name.required = true
+  name.readOnly = editing
+  name.maxLength = 64
+  form.append(editorField("Server name", name, editing ? undefined : "Letters, numbers, dashes or underscores."))
+
+  const typeGroup = node("fieldset", undefined, "extension-type")
+  typeGroup.append(node("legend", "Server type", "extension-field-title"))
+  const types = {}
+  for (const [value, title] of [
+    ["remote", "Remote URL"],
+    ["local", "Local command"],
+  ]) {
+    const option = node("label", undefined, "extension-type-option")
+    const radio = node("input")
+    radio.type = "radio"
+    radio.name = "mcp-type-" + (server?.name ?? "new")
+    radio.value = value
+    radio.checked = (server?.type ?? "remote") === value
+    radio.disabled = editing
+    types[value] = radio
+    option.append(radio, title)
+    typeGroup.append(option)
+  }
+  form.append(typeGroup)
+
+  const remote = node("div", undefined, "extension-editor")
+  const url = textInput(server?.urlHidden ? "" : (server?.url ?? ""), "https://example.com/mcp")
+  url.type = "url"
+  remote.append(
+    editorField(
+      "Server URL",
+      url,
+      server?.urlHidden
+        ? "The saved URL contains a password or query and is hidden. Enter it again to save changes."
+        : "HTTPS, or HTTP for localhost.",
+    ),
+  )
+  const headers = secretRows("header", server?.headers)
+  remote.append(headers.element)
+
+  const local = node("div", undefined, "extension-editor")
+  const command = textInput(server?.command?.[0] ?? "", "npx")
+  const args = node("textarea", undefined, "skill-search extension-args")
+  args.rows = 3
+  args.spellcheck = false
+  args.placeholder = "-y\n@modelcontextprotocol/server-filesystem\n./docs"
+  args.value = (server?.command ?? []).slice(1).join("\n")
+  const environment = secretRows("variable", server?.environment)
+  local.append(
+    node(
+      "p",
+      "Local servers run a program on this computer. You will confirm the exact command before it is saved, and DAX starts it only after the project is trusted.",
+      "hint",
+    ),
+    editorField("Command", command),
+    editorField("Arguments", args, "One argument per line."),
+    environment.element,
+  )
+  form.append(remote, local)
+
+  const enabled = node("input")
+  enabled.type = "checkbox"
+  enabled.checked = server ? server.enabled !== false : true
+  const enabledLabel = node("label", undefined, "extension-check")
+  enabledLabel.append(enabled, "Start this server with DAX")
+  form.append(enabledLabel)
+
+  const actions = node("div", undefined, "extension-actions")
+  const save = node("button", editing ? "Save changes" : "Add server", "button primary")
+  save.type = "submit"
+  const cancel = node("button", "Cancel", "button")
+  cancel.type = "button"
+  actions.append(save, cancel)
+  const feedback = node("div", undefined, "extension-feedback")
+  feedback.setAttribute("role", "status")
+  feedback.hidden = true
+
+  const confirm = node("div", undefined, "extension-confirm")
+  confirm.hidden = true
+  confirm.setAttribute("role", "group")
+  confirm.setAttribute("aria-label", "Confirm the command")
+
+  function syncType() {
+    remote.hidden = !types.remote.checked
+    local.hidden = !types.local.checked
+  }
+  for (const radio of Object.values(types)) radio.addEventListener("change", syncType)
+  syncType()
+
+  function busy(on) {
+    for (const element of form.querySelectorAll("button, input, textarea")) {
+      if (on) {
+        element.dataset.wasDisabled = String(element.disabled)
+        element.disabled = true
+      } else element.disabled = element.dataset.wasDisabled === "true"
+    }
+  }
+
+  function show(message, reload) {
+    feedback.hidden = false
+    feedback.replaceChildren(node("p", message, "hint"))
+    if (reload) {
+      const again = node("button", "Reload", "button")
+      again.type = "button"
+      again.addEventListener("click", () => load())
+      feedback.append(again)
+    }
+  }
+
+  function payload(confirmation) {
+    const server = types.remote.checked
+      ? { type: "remote", url: url.value.trim(), headers: headers.read(), enabled: enabled.checked }
+      : {
+          type: "local",
+          command: command.value.trim(),
+          args: args.value
+            .split("\n")
+            .map((line) => line.replace(/\r$/, ""))
+            .filter((line) => line.length),
+          environment: environment.read(),
+          enabled: enabled.checked,
+          ...(confirmation ? { confirmation } : {}),
+        }
+    return { action: editing ? "edit" : "add", name: name.value.trim(), version: mcpManage.version, server }
+  }
+
+  async function send(body, success) {
+    busy(true)
+    show("Saving…")
+    try {
+      const result = await read("/review/extensions/definition", undefined, body)
+      if (result.status === "confirm") {
+        busy(false)
+        feedback.hidden = true
+        askToConfirm(result)
+        return
+      }
+      announce(success)
+      await load()
+    } catch (error) {
+      busy(false)
+      show(error.message, error.code === "stale")
+    }
+  }
+
+  function askToConfirm(result) {
+    form.inert = true
+    confirm.hidden = false
+    const allow = node("button", "Save and allow this command", "button primary")
+    allow.type = "button"
+    const back = node("button", "Back to editing", "button")
+    back.type = "button"
+    const list = node("ul", undefined, "inventory-list")
+    for (const variable of result.environment) list.append(node("li", variable))
+    confirm.replaceChildren(
+      node("p", "DAX will run this command on this computer once the project is trusted:", "extension-field-title"),
+      node("pre", result.command.map(shellQuote).join(" "), "skill-content extension-command"),
+      ...(result.environment.length ? [node("p", "With these environment variables:", "hint"), list] : []),
+      node("div", undefined, "extension-actions"),
+    )
+    confirm.lastElementChild.append(allow, back)
+    back.addEventListener("click", () => {
+      confirm.hidden = true
+      form.inert = false
+      save.focus()
+    })
+    allow.addEventListener("click", async () => {
+      confirm.hidden = true
+      form.inert = false
+      await send(payload(result.confirmation), (editing ? "Saved " : "Added ") + name.value.trim())
+    })
+    allow.focus()
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault()
+    if (!name.value.trim()) return show("Enter a server name.")
+    if (types.remote.checked && !url.value.trim()) return show("Enter the server URL.")
+    if (types.local.checked && !command.value.trim()) return show("Enter the command to run.")
+    send(payload(), (editing ? "Saved " : "Added ") + name.value.trim())
+  })
+  cancel.addEventListener("click", () => done?.())
+
+  if (editing) {
+    const remove = node("button", "Remove server", "button extension-danger")
+    remove.type = "button"
+    let armed = false
+    remove.addEventListener("click", () => {
+      if (!armed) {
+        armed = true
+        remove.textContent = "Confirm removal"
+        show(
+          `Removing ${server.name} deletes it from ${mcpManage.file ?? "the project config"} and clears its stored sign-in.`,
+        )
+        return
+      }
+      send({ action: "remove", name: server.name, version: mcpManage.version }, "Removed " + server.name)
+    })
+    form.addEventListener("input", () => {
+      if (!armed) return
+      armed = false
+      remove.textContent = "Remove server"
+      feedback.hidden = true
+    })
+    actions.append(remove)
+  }
+  form.append(actions, feedback)
+  const wrap = node("div", undefined, "extension-editor-wrap")
+  wrap.append(form, confirm)
+  return wrap
+}
+
+function serverOrigin(server) {
+  if (server.scope === "inherited")
+    return server.note ?? "Inherited from your global config. Read-only here; change it in that file."
+  if (!server.editable)
+    return (server.note ? server.note + " " : "") + (server.definedIn ? "Defined in " + server.definedIn + "." : "")
+  return (server.note ? server.note + " " : "") + "Saved in " + (server.definedIn ?? mcpManage.file) + "."
 }
 
 function renderConnection(server) {
@@ -944,10 +1254,14 @@ function renderConnection(server) {
   const header = node("div", undefined, "extension-item-head")
   const label = node("div", undefined, "extension-identity")
   const state = node("span")
-  label.append(node("h4", server.name), state)
+  const scope = node("span", server.scope === "project" ? "Project" : "Inherited", "extension-scope")
+  scope.dataset.scope = server.scope
+  label.append(node("h4", server.name), scope, state)
   const change = node("button", undefined, "button")
   change.type = "button"
   header.append(label, change)
+  const target = server.type === "local" && server.command ? server.command.map(shellQuote).join(" ") : server.url
+  const origin = node("p", serverOrigin(server), "hint")
   const message = node("p", undefined, "hint")
   message.setAttribute("role", "status")
   message.hidden = true
@@ -956,7 +1270,30 @@ function renderConnection(server) {
   const catalog = node("div", undefined, "extension-details")
   catalog.setAttribute("aria-live", "polite")
   details.append(summary, catalog)
-  row.append(header, message, details)
+  row.append(header)
+  if (target) row.append(node("p", target, "project-path"))
+  row.append(origin, message)
+  if (server.status === "needs_trust") {
+    change.hidden = true
+    message.hidden = false
+    message.textContent =
+      "DAX holds local project servers until you trust this repository. Run dax trust in the repository to review and allow it."
+  } else row.append(details)
+  if (server.editable && mcpManage.available) {
+    const edit = node("details", undefined, "extension-disclosure")
+    const editSummary = node("summary", "Edit server")
+    edit.append(editSummary)
+    edit.addEventListener("toggle", () => {
+      if (edit.open && edit.childElementCount === 1)
+        edit.append(
+          connectionEditor(server, () => {
+            edit.open = false
+            editSummary.focus()
+          }),
+        )
+    })
+    row.append(edit)
+  }
   let status = server.status
   let catalogRequest
 
@@ -1041,14 +1378,47 @@ function renderConnection(server) {
   return row
 }
 
-function renderPlugins(data) {
-  const body = byId("project-body")
+/** MCP servers for this project. `data.readOnly` renders the panel with every control disabled. */
+function mcpCard(data) {
+  mcpManage = data.manage ?? { available: false, reason: "Loading…" }
   const connections = projectCard("MCP connections", "terminal")
   connections.classList.add("extensions-wide")
-  connections.append(node("p", "Connect or disconnect configured servers for this running workspace.", "hint"))
+  const head = node("div", undefined, "extension-item-head")
+  const intro = data.readOnly
+    ? "This server is read-only. Set DAX_SERVER_PASSWORD and sign in to add, edit or remove MCP servers."
+    : mcpManage.available
+      ? `Project servers are saved in ${mcpManage.file}, the same file dax mcp add uses. Inherited servers come from your global config and are read-only here.`
+      : mcpManage.reason
+  const add = node("button", "Add server", "button")
+  add.type = "button"
+  add.disabled = Boolean(data.readOnly) || !mcpManage.available
+  if (add.disabled) add.title = data.readOnly ? "Requires an authenticated DAX server" : mcpManage.reason
+  head.append(node("p", intro, "hint"), add)
+  connections.append(head)
+  const editor = node("div")
+  editor.hidden = true
+  connections.append(editor)
+  add.addEventListener("click", () => {
+    editor.hidden = false
+    add.disabled = true
+    editor.replaceChildren(
+      connectionEditor(undefined, () => {
+        editor.hidden = true
+        editor.replaceChildren()
+        add.disabled = false
+        add.focus()
+      }),
+    )
+    editor.querySelector("input")?.focus()
+  })
+  if (data.readOnly) return connections
   if (!data.servers.length) connections.append(node("p", "No MCP servers configured.", "hint"))
-  const servers = [...data.servers].sort((left, right) => left.name.localeCompare(right.name))
-  for (const server of servers) connections.append(renderConnection(server))
+  for (const server of data.servers) connections.append(renderConnection(server))
+  return connections
+}
+
+function renderPlugins(data) {
+  const body = byId("project-body")
 
   const skills = projectCard("Skills", "list")
   const overview = projectCard("Loaded plugins", "command")
@@ -1101,7 +1471,7 @@ function renderPlugins(data) {
     })
     skills.append(search, empty, ...entries.map(({ details }) => details))
   }
-  body.append(connections, skills, overview)
+  body.append(mcpCard(data), skills, overview)
 }
 
 function renderAccount({ access, operator, model }) {
@@ -1313,11 +1683,12 @@ async function load({ background = false } = {}) {
         if (section === "account") renderAccount(data)
         status.hidden = true
       } catch (error) {
-        if (request.isCurrent())
-          status.textContent =
-            section === "plugins" && error.status === 403
-              ? "Plugin inventory is available when the local server is authenticated."
-              : error.message
+        if (!request.isCurrent()) return
+        if (section === "plugins" && error.status === 403) {
+          // Show the controls this server would offer, disabled, so the reason is visible.
+          byId("project-body").append(mcpCard({ readOnly: true }))
+          status.textContent = "Plugin inventory is available when the local server is authenticated."
+        } else status.textContent = error.message
       }
       return
     }
