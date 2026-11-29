@@ -1512,6 +1512,26 @@ export namespace RunGateway {
     return []
   }
 
+  /** List durable worker patch approvals for sessions in the current project. */
+  export async function listPendingWorkerApprovals(): Promise<ApprovalRecord[]> {
+    const approvals: ApprovalRecord[] = []
+    for await (const session of Session.list()) {
+      if ((await readRunMeta(session.id))?.workflowClass !== "worker_run") continue
+      try {
+        const source = await loadGatewayAuthoritySource(session.id)
+        if (source.kind !== "event-log") continue
+        for (const approval of source.state.approvals) {
+          if (approval.approvalType === "patch_apply" && approval.status === "pending") {
+            approvals.push(toCanonicalApprovalRecord(session.id, approval))
+          }
+        }
+      } catch (error) {
+        log.warn("could not read pending worker approvals", { runId: session.id, error })
+      }
+    }
+    return approvals
+  }
+
   export async function getInterventions(runId: string): Promise<RunIntervention[]> {
     initialize()
     const source = await loadGatewayAuthoritySource(runId)
