@@ -233,6 +233,7 @@ test("web review reads a project's durable worker review and serves the browser 
       expect(await (await read("/review/project")).json()).toMatchObject({ canChat: false, canStartRuns: false })
       expect(await (await read("/review/account")).json()).toEqual({ access: "read-only", operator: null })
       expect((await read("/review/extensions")).status).toBe(403)
+      expect((await read("/review/extensions/skill?name=fixture")).status).toBe(403)
       expect((await (await read("/review/projects")).json()).projects).toHaveLength(1)
       expect((await read(`/review/project?project=${otherId}`)).status).toBe(403)
 
@@ -282,6 +283,15 @@ test("web review reads a project's durable worker review and serves the browser 
       const mcp = spyOn(MCP, "status").mockResolvedValue({
         fixture: { status: "failed", error: "private connector details" },
       })
+      const connect = spyOn(MCP, "connect").mockImplementation(async () => {
+        mcp.mockResolvedValue({ fixture: { status: "connected" } })
+      })
+      const disconnect = spyOn(MCP, "disconnect").mockImplementation(async () => {
+        mcp.mockResolvedValue({ fixture: { status: "disabled" } })
+      })
+      const catalog = spyOn(MCP, "toolCatalog").mockResolvedValue([
+        { server: "fixture", name: "read_example", description: "Read an example record" },
+      ])
       const skills = spyOn(Skill, "all").mockResolvedValue([
         {
           name: "fixture",
@@ -296,7 +306,58 @@ test("web review reads a project's durable worker review and serves the browser 
           servers: [{ name: "fixture", status: "failed" }],
           skills: [{ name: "fixture", description: "Review a patch" }],
         })
+        const changeConnection = (body: object, origin?: string) =>
+          app.request("http://localhost:4096/review/extensions/connection" + selected, {
+            method: "POST",
+            headers: {
+              authorization: `Basic ${btoa("dax:fixture-password")}`,
+              "content-type": "application/json",
+              ...(origin ? { origin } : {}),
+            },
+            body: JSON.stringify(body),
+          })
+        expect((await changeConnection({ name: "fixture", action: "connect" }, "http://127.0.0.1:4096")).status).toBe(
+          403,
+        )
+        expect((await changeConnection({ name: "unknown", action: "connect" })).status).toBe(404)
+        expect((await changeConnection({ name: "fixture", action: "connect", command: ["ignored"] })).status).toBe(400)
+        expect(connect).not.toHaveBeenCalled()
+        const started = Promise.withResolvers<void>()
+        const finish = Promise.withResolvers<void>()
+        connect.mockImplementationOnce(async () => {
+          started.resolve()
+          await finish.promise
+          mcp.mockResolvedValue({ fixture: { status: "connected" } })
+        })
+        const connecting = changeConnection({ name: "fixture", action: "connect" })
+        await Promise.race([started.promise, connecting])
+        try {
+          expect((await changeConnection({ name: "fixture", action: "disconnect" })).status).toBe(409)
+        } finally {
+          finish.resolve()
+        }
+        expect(await (await connecting).json()).toEqual({ status: "connected" })
+        expect(connect).toHaveBeenCalledWith("fixture")
+        expect(await (await readOperator(`extensions/tools${selected}&name=fixture`)).json()).toEqual({
+          status: "connected",
+          tools: [{ name: "read_example", description: "Read an example record" }],
+        })
+        expect(catalog).toHaveBeenCalledWith("fixture")
+        expect(await (await readOperator(`extensions/skill${selected}&name=fixture`)).json()).toEqual({
+          content: "Private instructions",
+        })
+        expect(await (await changeConnection({ name: "fixture", action: "disconnect" })).json()).toEqual({
+          status: "disabled",
+        })
+        expect(disconnect).toHaveBeenCalledWith("fixture")
+        expect(await (await readOperator(`extensions/tools${selected}&name=fixture`)).json()).toEqual({
+          status: "disabled",
+          tools: [],
+        })
       } finally {
+        catalog.mockRestore()
+        disconnect.mockRestore()
+        connect.mockRestore()
         skills.mockRestore()
         mcp.mockRestore()
         plugins.mockRestore()

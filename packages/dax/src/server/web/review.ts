@@ -6,9 +6,6 @@ import { z } from "zod"
 import { Instance } from "@/project/instance"
 import { InstanceBootstrap } from "@/project/bootstrap"
 import { Project } from "@/project/project"
-import { Plugin } from "@/plugin"
-import { MCP } from "@/mcp"
-import { Skill } from "@/skill/skill"
 import { getSecrets } from "@/secrets/secrets-loader"
 import { ExternalWorkerId } from "@/worker/worker-adapter"
 import { buildGovernedWorkerRunRequest } from "../worker-launch-request"
@@ -18,6 +15,7 @@ import { Storage } from "@/storage/storage"
 import { RunGateway } from "../run-gateway"
 import { streamInstanceEvents } from "../instance-events"
 import { WebChatRoutes } from "./chat.review"
+import { WebExtensionRoutes } from "./extensions.review"
 import page from "./index.review.html" with { type: "text" }
 import styles from "./style.review.css" with { type: "text" }
 // @ts-expect-error TypeScript reads these ES modules' exports; Bun's text loader supplies the default string.
@@ -106,23 +104,7 @@ export function WebReviewRoutes() {
         ),
       })
     })
-    .get("/extensions", async (c) => {
-      if (!(await getSecrets()).serverPassword) return c.json({ error: "Plugin inventory requires local access." }, 403)
-      const [sources, servers, skills] = await Promise.all([Plugin.toolsFromSources(), MCP.status(), Skill.all()])
-      const plugins = new Map<string, { name: string; kind: string }>()
-      for (const { origin } of sources) {
-        const [kind, specifier] = origin
-        if (!specifier) continue
-        const name = specifier.startsWith("file:") ? new URL(specifier).pathname.split("/").at(-1) : specifier
-        if (!name || !/^[a-z0-9@/_.+-]+$/i.test(name)) continue
-        plugins.set(specifier, { name, kind: kind === "internal" ? "Built in" : "Configured" })
-      }
-      return c.json({
-        plugins: [...plugins.values()],
-        servers: Object.entries(servers).map(([name, { status }]) => ({ name, status })),
-        skills: skills.map(({ name, description }) => ({ name, description })),
-      })
-    })
+    .route("/extensions", WebExtensionRoutes())
     .get("/account", async (c) => {
       const { serverPassword, serverUsername } = await getSecrets()
       return c.json({

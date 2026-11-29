@@ -58,7 +58,7 @@ const chat = createChat({ navigate, setTitle })
 const sections = {
   project: { title: "Projects", summary: "Repositories opened with DAX.", endpoint: "projects", icon: "folder" },
   plugins: {
-    title: "Plugins",
+    title: "Plugins & skills",
     summary: "Loaded extensions, MCP connections, and available skills.",
     endpoint: "extensions",
     icon: "command",
@@ -146,9 +146,15 @@ function announce(message) {
   }, 30)
 }
 
-async function read(path, signal) {
+async function read(path, signal, body) {
   const url = path.startsWith("/review/") ? reviewProjectUrl(path) : path
-  const response = await fetch(url, { headers: { Accept: "application/json" }, cache: "no-store", signal })
+  const response = await fetch(url, {
+    method: body ? "POST" : "GET",
+    headers: { Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+    signal,
+  })
   if (!response.ok) {
     const detail = await response.json().catch(() => undefined)
     const error = new Error(detail?.error || `DAX could not load this data (HTTP ${response.status}).`)
@@ -925,32 +931,177 @@ function renderProjects({ current, projects }) {
   }
 }
 
+const connectionLabels = {
+  connected: "Connected",
+  disabled: "Disconnected",
+  failed: "Connection failed",
+  needs_auth: "Sign-in required",
+  needs_client_registration: "Registration required",
+}
+
+function renderConnection(server) {
+  const row = node("article", undefined, "extension-item")
+  const header = node("div", undefined, "extension-item-head")
+  const label = node("div", undefined, "extension-identity")
+  const state = node("span")
+  label.append(node("h4", server.name), state)
+  const change = node("button", undefined, "button")
+  change.type = "button"
+  header.append(label, change)
+  const message = node("p", undefined, "hint")
+  message.setAttribute("role", "status")
+  message.hidden = true
+  const details = node("details", undefined, "extension-disclosure")
+  const summary = node("summary", "Tools")
+  const catalog = node("div", undefined, "extension-details")
+  catalog.setAttribute("aria-live", "polite")
+  details.append(summary, catalog)
+  row.append(header, message, details)
+  let status = server.status
+  let catalogRequest
+
+  function sync() {
+    const connected = status === "connected"
+    state.replaceChildren(
+      badge(connected ? "passed" : status === "failed" ? "failed" : "skipped", connectionLabels[status] ?? status),
+    )
+    change.textContent = connected ? "Disconnect" : status === "disabled" ? "Connect" : "Retry connection"
+    change.setAttribute("aria-label", change.textContent + " · " + server.name)
+  }
+
+  async function loadTools() {
+    catalogRequest?.abort()
+    catalogRequest = new AbortController()
+    const { signal } = catalogRequest
+    summary.textContent = "Tools"
+    catalog.replaceChildren(node("p", "Loading tools…", "hint"))
+    try {
+      const result = await read("/review/extensions/tools?" + new URLSearchParams({ name: server.name }), signal)
+      if (signal.aborted) return
+      status = result.status
+      sync()
+      const tools = [...result.tools].sort((left, right) => left.name.localeCompare(right.name))
+      summary.textContent = status === "connected" ? `Tools (${tools.length})` : "Tools"
+      catalog.replaceChildren()
+      if (!tools.length) {
+        catalog.append(
+          node(
+            "p",
+            status === "connected" ? "This connection exposes no tools." : "Connect to view available tools.",
+            "hint",
+          ),
+        )
+        return
+      }
+      const list = node("ul", undefined, "inventory-list")
+      for (const tool of tools) {
+        const entry = node("li")
+        entry.append(node("strong", tool.name))
+        if (tool.description) entry.append(node("span", tool.description, "hint"))
+        list.append(entry)
+      }
+      catalog.append(list)
+    } catch (error) {
+      if (!signal.aborted) catalog.replaceChildren(node("p", error.message, "hint"))
+    }
+  }
+
+  details.addEventListener("toggle", () => {
+    if (details.open && !change.disabled) loadTools()
+    else if (!details.open) catalogRequest?.abort()
+  })
+  change.addEventListener("click", async () => {
+    const action = status === "connected" ? "disconnect" : "connect"
+    catalogRequest?.abort()
+    change.disabled = true
+    message.hidden = false
+    message.textContent = action === "connect" ? "Connecting…" : "Disconnecting…"
+    try {
+      const result = await read("/review/extensions/connection", undefined, { name: server.name, action })
+      status = result.status
+      if (status === "connected" || status === "disabled") {
+        message.hidden = true
+        announce(server.name + " · " + connectionLabels[status])
+      } else {
+        message.textContent =
+          status === "failed"
+            ? "Could not connect. Check the server configuration and retry."
+            : "Complete authentication or registration in the DAX CLI, then retry here."
+      }
+    } catch (error) {
+      message.textContent = error.message
+    } finally {
+      change.disabled = false
+      summary.textContent = "Tools"
+      sync()
+      if (details.open) loadTools()
+    }
+  })
+  sync()
+  return row
+}
+
 function renderPlugins(data) {
   const body = byId("project-body")
-  const groups = [
-    ["Loaded plugins", "command", data.plugins.map(({ name, kind }) => [name, kind]), "No plugins loaded."],
-    [
-      "MCP connections",
-      "terminal",
-      data.servers.map(({ name, status }) => [name, status.replaceAll("_", " ")]),
-      "No MCP servers configured.",
-    ],
-    ["Skills", "list", data.skills.map(({ name, description }) => [name, description]), "No skills available."],
-  ]
-  for (const [title, symbol, entries, empty] of groups) {
-    const card = projectCard(title, symbol)
-    if (!entries.length) card.append(node("p", empty, "hint"))
-    else {
-      const list = node("ul", undefined, "inventory-list")
-      for (const [name, detail] of entries) {
-        const row = node("li")
-        row.append(node("strong", name), node("span", detail, "hint"))
-        list.append(row)
-      }
-      card.append(list)
-    }
-    body.append(card)
+  const connections = projectCard("MCP connections", "terminal")
+  connections.classList.add("extensions-wide")
+  connections.append(node("p", "Connect or disconnect configured servers for this running workspace.", "hint"))
+  if (!data.servers.length) connections.append(node("p", "No MCP servers configured.", "hint"))
+  const servers = [...data.servers].sort((left, right) => left.name.localeCompare(right.name))
+  for (const server of servers) connections.append(renderConnection(server))
+
+  const skills = projectCard("Skills", "list")
+  const overview = projectCard("Loaded plugins", "command")
+  const list = node("ul", undefined, "inventory-list")
+  for (const plugin of data.plugins) {
+    const row = node("li")
+    row.append(node("strong", plugin.name), node("span", plugin.kind, "hint"))
+    list.append(row)
   }
+  overview.append(data.plugins.length ? list : node("p", "No plugins loaded.", "hint"))
+  if (!data.skills.length) skills.append(node("p", "No skills available.", "hint"))
+  else {
+    const search = node("input", undefined, "skill-search")
+    search.type = "search"
+    search.placeholder = "Search skills"
+    search.setAttribute("aria-label", "Search skills")
+    const empty = node("p", "No skills match your search.", "hint")
+    empty.setAttribute("role", "status")
+    empty.hidden = true
+    const entries = [...data.skills]
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((skill) => {
+        const details = node("details", undefined, "extension-disclosure skill-entry")
+        const summary = node("summary")
+        const title = node("span", undefined, "skill-title")
+        title.append(node("strong", skill.name), node("span", skill.description, "hint"))
+        summary.append(title)
+        const description = node("div", undefined, "extension-details")
+        description.setAttribute("aria-live", "polite")
+        details.append(summary, description)
+        details.addEventListener("toggle", async () => {
+          if (!details.open || details.dataset.load) return
+          details.dataset.load = "pending"
+          description.replaceChildren(node("p", "Loading skill…", "hint"))
+          try {
+            const { content } = await read("/review/extensions/skill?" + new URLSearchParams({ name: skill.name }))
+            description.replaceChildren(node("pre", content, "skill-content"))
+            details.dataset.load = "done"
+          } catch (error) {
+            description.replaceChildren(node("p", error.message + " Close and reopen to retry.", "hint"))
+            delete details.dataset.load
+          }
+        })
+        return { details, text: (skill.name + " " + skill.description).toLowerCase() }
+      })
+    search.addEventListener("input", () => {
+      const query = search.value.trim().toLowerCase()
+      for (const { details, text } of entries) details.hidden = !text.includes(query)
+      empty.hidden = entries.some(({ details }) => !details.hidden)
+    })
+    skills.append(search, empty, ...entries.map(({ details }) => details))
+  }
+  body.append(connections, skills, overview)
 }
 
 function renderAccount({ access, operator, model }) {

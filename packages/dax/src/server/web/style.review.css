@@ -2601,6 +2601,77 @@ button.tray-chip[aria-expanded="true"] {
   font-size: 13px;
   font-weight: 500;
 }
+.extensions-wide {
+  grid-column: 1 / -1;
+}
+.extension-item {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.extension-item-head,
+.extension-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.extension-item-head {
+  justify-content: space-between;
+}
+.extension-identity h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.extension-disclosure summary {
+  padding: 6px 2px;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 13px;
+}
+.extension-disclosure summary:hover {
+  color: var(--text);
+}
+.extension-details {
+  margin-top: 4px;
+}
+.skill-search {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+.skill-entry {
+  border-top: 1px solid var(--line);
+}
+.skill-title {
+  display: inline;
+  overflow-wrap: anywhere;
+}
+.skill-title .hint {
+  display: block;
+  margin-top: 3px;
+}
+.skill-content {
+  max-height: 320px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: 12px/1.55 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .project-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
