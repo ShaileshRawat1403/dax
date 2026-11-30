@@ -96,7 +96,8 @@ export async function runtimeApprovals(safe: BrowserSafe, serverOrigin: string) 
         suggestion: risk.suggestion,
       },
       decide: {
-        tui: "Answer it in a DAX TUI attached to this server. A TUI or CLI started on its own cannot release this request.",
+        // Only an authenticated operator sees this list, so the attach needs the password too.
+        tui: "Answer it in a DAX TUI attached to this server, with DAX_SERVER_PASSWORD set to this server's password. A TUI or CLI started on its own cannot release this request.",
         ...(attach ? { attach } : {}),
       },
     })
