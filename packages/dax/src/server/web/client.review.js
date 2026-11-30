@@ -1267,6 +1267,8 @@ function renderRun(run) {
     if (message) {
       toast(message)
       announce(message)
+    } else {
+      announce(`Run status: ${statusLabel(run.status)}`)
     }
   }
   setMode("run")
@@ -2600,7 +2602,26 @@ function syncComposer() {
       ? `Add ${new Intl.ListFormat("en").format(required)} to start.`
       : "Enter to start"
   }
+  speakComposerHint(hint.textContent)
   schedulePreflight()
+}
+
+/**
+ * Reads a changed composer hint aloud through the polite live region, once
+ * typing settles, and only while someone is working in the composer.
+ */
+let spokenHint = ""
+let hintTimer
+function speakComposerHint(text) {
+  globalThis.clearTimeout(hintTimer)
+  if (!text || text === spokenHint) return
+  const active = document.activeElement
+  if (!byId("task-dock").contains(active)) return
+  hintTimer = globalThis.setTimeout(() => {
+    if (!byId("task-dock").contains(document.activeElement)) return
+    spokenHint = text
+    announce(text)
+  }, 700)
 }
 
 /* ---------- Composer preflight ---------- */

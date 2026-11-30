@@ -2084,12 +2084,15 @@ button.file-row:hover {
     gap: 8px;
     width: auto;
     height: 32px;
-    margin: 0 4px 0 0;
+    margin: 0 2px 0 0;
     padding: 0 8px;
-    order: 1;
+  }
+  /* Brand first, then the history toggle: the same order as the page source. */
+  .brand {
+    order: 0;
   }
   #runs-toggle {
-    order: 0;
+    order: 1;
   }
   .rail .rail-nav,
   #rail-search {
@@ -2106,11 +2109,12 @@ button.file-row:hover {
   .rail-spacer {
     order: 3;
   }
+  /* In the top bar the pane switch sits in line after the palette button, so
+     it can never cover it, and the tab order matches what is on screen. */
   .segmented {
-    position: absolute;
-    top: calc(var(--topbar) / 2);
-    left: 50%;
-    transform: translate(-50%, -50%);
+    order: 2;
+    flex: none;
+    margin-left: 6px;
   }
   #refresh,
   #workspace-menu-button {
@@ -2234,6 +2238,7 @@ button.file-row:hover {
     display: none;
   }
 }
+
 
 /* ---------- Rail sections ---------- */
 .rail-nav {
@@ -3972,4 +3977,78 @@ button.tray-chip[aria-expanded="true"] {
 }
 .gov-risk {
   white-space: nowrap;
+}
+
+/* ---------- Touch targets ---------- */
+/* Phones and touch screens: every control is at least 44 by 44 pixels. */
+@media (max-width: 759px), (pointer: coarse) {
+  :root {
+    --topbar: 56px;
+  }
+  .icon-button,
+  .send {
+    width: 44px;
+    height: 44px;
+  }
+  .brand {
+    min-width: 44px;
+    height: 44px;
+  }
+  .button {
+    height: 44px;
+  }
+  .segmented button {
+    height: 44px;
+    padding: 0 11px;
+  }
+  .tabs button,
+  .tool-button,
+  .file-row,
+  .nav-row,
+  .run-link,
+  .tray-chip,
+  .filters button,
+  .workspace-menu-row,
+  .composer-modes a,
+  .composer-skills,
+  .worker-pick select,
+  .text-button,
+  .gov-link,
+  .meta-button,
+  .palette-list [role="option"] {
+    min-height: 44px;
+  }
+  .meta-button,
+  .gov-link {
+    min-width: 44px;
+  }
+  .gov-link,
+  .text-button {
+    display: inline-flex;
+    align-items: center;
+  }
+  .worked > summary,
+  .event-log summary,
+  .patch-file summary,
+  .check summary,
+  .run-safeguards summary,
+  .extension-disclosure summary,
+  .gov-preflight > summary {
+    min-height: 44px;
+  }
+}
+@media (max-width: 759px) {
+  /* With the pane switch in the top bar there is room for the mark only. */
+  .workspace:has(#pane-switch:not([hidden])) .brand-name {
+    display: none;
+  }
+  .rail {
+    padding: 0 4px;
+  }
+}
+@media (max-width: 380px) {
+  /* Refresh stays in the command palette when the bar is this narrow. */
+  .workspace:has(#pane-switch:not([hidden])) #refresh {
+    display: none;
+  }
 }
