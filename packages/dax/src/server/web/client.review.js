@@ -37,6 +37,7 @@ import { createChat } from "/review/chat.js"
 import {
   decisionBrief,
   decisionNotice,
+  riskLevel,
   isReviewEvent,
   parseTaskDraft,
   pendingApprovals,
@@ -562,21 +563,23 @@ function renderChecks(verification) {
   }
   for (const check of verification.checks) {
     const item = node("details", undefined, "check")
-    item.dataset.tone = statusTone(check.status)
+    // A check that neither passed nor failed (timed out, errored, skipped) is
+    // shown as a warning, never as passed.
+    const tone = statusTone(check.status)
+    item.dataset.tone = tone === "neutral" ? "warn" : tone
     const checkKey = check.id ?? `${check.label}\u0000${check.command}`
     item.open = openChecks.get(checkKey) ?? check.status === "failed"
     item.addEventListener("toggle", () => openChecks.set(checkKey, item.open))
     const header = node("summary")
     header.dataset.focusKey = `check:${checkKey}`
     const mark = node("span", undefined, "check-mark")
-    mark.append(icon(check.status === "passed" ? "check" : check.status === "failed" ? "x" : "chevron"))
+    mark.append(icon(check.status === "passed" ? "check" : check.status === "failed" ? "x" : "info"))
     const title = node("span", undefined, "check-title")
     title.append(node("strong", check.label), node("code", check.command))
     const meta = node("span", undefined, "check-meta")
-    meta.append(
-      node("span", statusLabel(check.status), "visually-hidden"),
-      node("span", formatDuration(check.durationMs)),
-    )
+    const outcome = badge(check.status)
+    if (item.dataset.tone === "warn") outcome.dataset.tone = "warn"
+    meta.append(outcome, node("span", formatDuration(check.durationMs), "check-duration"))
     header.append(mark, title, meta)
     item.append(header)
     const body = node("div", undefined, "check-body")
@@ -637,7 +640,13 @@ function renderApprovals(run) {
     card.append(head)
     if (approval.reason) card.append(node("p", approval.reason, "hint"))
     if (approval.risk && approval.risk !== "unknown") {
-      card.append(node("p", `Risk · ${approval.risk}`, "hint"))
+      const level = riskLevel(approval.risk)
+      const risk = node("p", undefined, "approval-risk")
+      const label = node("span", `${level[0].toUpperCase()}${level.slice(1)} risk`, "gov-risk")
+      label.dataset.risk = level
+      risk.append(label)
+      card.append(risk)
+      if (approval.status === "pending") card.dataset.risk = level
     }
     if (approval.decidedAt || approval.decidedBy) {
       const decision = node("p", "Decided", "hint")
@@ -1236,10 +1245,16 @@ function renderSafeguardStrip(safeguards) {
   strip.hidden = !safeguards
   strip.replaceChildren()
   if (!safeguards) return
-  const title = node("h3", "Safeguards", "visually-hidden")
+  const items = safeguardItems(safeguards, project?.trust)
+  const warnings = items.filter((item) => item.tone === "warn").length
+  const title = node("h3", "Safeguards", "gov-safeguards-title")
   title.id = "gov-safeguards-title"
+  if (warnings) {
+    const count = node("span", `${warnings} to check`, "gov-safeguards-count")
+    title.append(" ", count)
+  }
   const list = node("dl", undefined, "gov-safeguard-list")
-  for (const item of safeguardItems(safeguards, project?.trust)) {
+  for (const item of items) {
     const wrap = node("div", undefined, "gov-safeguard")
     if (item.tone) wrap.dataset.tone = item.tone
     const value = node("dd")
@@ -1324,7 +1339,13 @@ function renderRun(run) {
   byId("change-count").textContent = String(run.changeCount)
   const checkCount = byId("check-count")
   checkCount.textContent = checks.total ? (checks.failed ? `${checks.failed} failed` : String(checks.total)) : "0"
-  checkCount.dataset.tone = checks.failed ? "bad" : ""
+  checkCount.dataset.tone = checks.failed
+    ? "bad"
+    : checks.total && checks.passed < checks.total
+      ? "warn"
+      : checks.total
+        ? "good"
+        : ""
   const pendingApproval = run.approvals.some((approval) => approval.status === "pending")
   byId("approval-dot").hidden = !pendingApproval
   byId("review-pane-dot").hidden = !pendingApproval

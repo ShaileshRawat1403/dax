@@ -24,6 +24,8 @@ export const statusLabels = {
   compiled: "Compiled",
   skipped: "Skipped",
   expired: "Expired",
+  timed_out: "Timed out",
+  error: "Error",
 }
 
 export const activeStatuses = new Set(["created", "compiled", "queued", "running"])
@@ -373,7 +375,7 @@ export function checkSummary(verification) {
       ? `${failed} of ${total} ${total === 1 ? "check" : "checks"} failed`
       : passed === total
         ? `${total === 1 ? "Check" : `All ${total} checks`} passed`
-        : `${passed} of ${total} checks passed`
+        : `${passed} of ${total} ${total === 1 ? "check" : "checks"} passed`
   }
   return {
     passed,

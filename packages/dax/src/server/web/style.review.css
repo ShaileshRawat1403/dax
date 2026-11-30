@@ -1699,6 +1699,9 @@ button.file-row:hover {
   overflow-wrap: anywhere;
 }
 .check-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   padding-top: 1px;
   color: var(--text-3);
   font-size: 12.5px;
@@ -4089,6 +4092,77 @@ button.tray-chip[aria-expanded="true"] {
 }
 .gov-risk {
   white-space: nowrap;
+}
+
+/* ---------- At a glance: safeguards, trust, approvals, checks ---------- */
+/* Colour carries meaning only alongside words or an icon: green for passed,
+   amber for something to check, red for failed or critical. */
+.pill[data-tone="warn"] {
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+}
+.check[data-tone="warn"] .check-mark {
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+}
+.check[data-tone="bad"] {
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.check[data-tone="warn"] {
+  box-shadow: inset 3px 0 0 var(--gov-warn);
+}
+.tabs .count[data-tone="warn"] {
+  color: var(--gov-warn);
+}
+.tabs .count[data-tone="good"] {
+  color: var(--good);
+}
+.approval-risk {
+  display: flex;
+}
+.approval-card[data-risk="high"] {
+  box-shadow:
+    inset 3px 0 0 var(--gov-warn),
+    inset 0 0 0 1px color-mix(in srgb, var(--gov-warn) 35%, transparent);
+}
+.approval-card[data-risk="critical"] {
+  box-shadow:
+    inset 3px 0 0 var(--bad),
+    inset 0 0 0 1px color-mix(in srgb, var(--bad) 40%, transparent);
+}
+.gov-risk[data-risk="medium"] {
+  background: var(--selected);
+  color: var(--text);
+}
+.gov-safeguards-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.gov-safeguards-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+  font-weight: 500;
+}
+.gov-safeguard-list {
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+}
+:root[data-theme="light"] .command {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+@media (forced-colors: active) {
+  .check[data-tone="bad"],
+  .check[data-tone="warn"],
+  .approval-card[data-risk] {
+    border: 1px solid CanvasText;
+  }
 }
 
 /* ---------- Touch targets ---------- */

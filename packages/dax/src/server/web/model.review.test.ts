@@ -523,3 +523,15 @@ test("pane widths are remembered per browser and survive bad or missing storage"
   const fine = memoryStorage()
   expect(model.paneStorage({ localStorage: fine })).toBe(fine)
 })
+
+test("check outcomes read plainly, with one check named in the singular", () => {
+  expect(model.statusLabel("timed_out")).toBe("Timed out")
+  expect(model.statusLabel("error")).toBe("Error")
+  expect(model.statusLabel("some_new_state")).toBe("some new state")
+  expect(model.checkSummary({ checks: [{ status: "timed_out" }], checksOmittedCount: 0 }).text).toBe(
+    "0 of 1 check passed",
+  )
+  expect(model.checkSummary({ checks: [{ status: "passed" }, { status: "skipped" }], checksOmittedCount: 0 }).text).toBe(
+    "1 of 2 checks passed",
+  )
+})
