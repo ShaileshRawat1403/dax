@@ -246,7 +246,8 @@ export function WebReviewRoutes() {
         // project the workspace already shows; both predate this branch and are
         // sent as recorded. Every other field passes through the shared step.
         const { patch, repository, ...evidence } = review
-        return c.json({ ...(await browserSafe()).deep(evidence), repository, patch })
+        // Secrets named in the patch are still removed from every other field.
+        return c.json({ ...(await browserSafe()).deep(evidence, review), repository, patch })
       } catch (error) {
         if (error instanceof Storage.NotFoundError || error instanceof Session.IdentityMismatchError)
           return c.json({ error: "Run not found in this project." }, 404)

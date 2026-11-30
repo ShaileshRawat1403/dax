@@ -134,5 +134,7 @@ export function presentInspector(result: RunInspectorReadResultV1, safe: Browser
       ...(result.completion.integrityWarning ? [words(result.completion.integrityWarning)] : []),
     ],
   }
-  return safe.deep(presented)
+  // Learn named secrets from the whole projection, which holds evidence (check
+  // output, for one) that the presented read-out leaves out.
+  return safe.deep(presented, result)
 }

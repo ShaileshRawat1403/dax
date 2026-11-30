@@ -79,12 +79,12 @@ export async function runtimeApprovals(safe: BrowserSafe, serverOrigin: string) 
     if (!session || !Instance.containsPath(session.directory)) continue
     const input = await toolInput(request)
     const risk = classifyPermissionRisk(request, input, profile)
-    const shown = safe.text(detail(request, input))
-    const why = safe.text(risk.reason)
+    const shown = detail(request, input)
+    const why = risk.reason
     items.push({
       id: request.id,
       runId: request.sessionID,
-      title: safe.text(session.title),
+      title: session.title,
       createdAt: request.createdAt,
       action: actions[request.permission] ?? `Use ${request.permission.replaceAll("_", " ")}`,
       // A policy gate's reason is its only pattern; show it once.
@@ -93,7 +93,7 @@ export async function runtimeApprovals(safe: BrowserSafe, serverOrigin: string) 
         level: risk.level,
         label: levels[risk.level],
         reason: why,
-        suggestion: risk.suggestion ? safe.text(risk.suggestion) : undefined,
+        suggestion: risk.suggestion,
       },
       decide: {
         tui: "Answer it in a DAX TUI attached to this server. A TUI or CLI started on its own cannot release this request.",
@@ -101,5 +101,7 @@ export async function runtimeApprovals(safe: BrowserSafe, serverOrigin: string) 
       },
     })
   }
-  return { profile, items: items.sort((a, b) => a.createdAt - b.createdAt) }
+  // One pass over the whole response: a secret named in any field (a session
+  // title, say) is removed from every other field too.
+  return safe.deep({ profile, items: items.sort((a, b) => a.createdAt - b.createdAt) })
 }

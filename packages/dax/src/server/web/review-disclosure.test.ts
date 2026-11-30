@@ -35,15 +35,23 @@ const canaries = [
   "PREFLIGHT_CANARY",
   "MIIEowIBAAKCAQEAcanary",
   "ghp_canaryCANARYcanaryCANARY1234",
+  "fileserver",
+  "finance",
 ]
-// An absolute path not already shown as "~/…" or "…/name".
-const ABSOLUTE = /(?<![\w.:/~…])\/(?:[^\s/"'<>]+\/)+[^\s/"'<>]*/
+// An absolute path not already shown as "~/…" or "…/name": POSIX, Windows
+// drive paths in either slash style, and UNC shares in either slash style.
+const ABSOLUTE = [
+  /(?<![\w.:/~…])\/(?:[^\s/"'<>]+\/)+[^\s/"'<>]*/,
+  /(?<![\w])[A-Za-z]:[\\/][^\s"'<>]+/,
+  /(?<![\w:])(?:\\\\|\/\/)[^\s\\/"'<>]+[\\/]/,
+]
 
-function strings(value: unknown, skip: string[] = [], out: string[] = []): string[] {
-  if (typeof value === "string") out.push(value)
-  else if (Array.isArray(value)) value.forEach((item) => strings(item, [], out))
+/** Every string leaf of a response with its field path, so a leak names its field. */
+function fields(value: unknown, skip: string[] = [], at = "", out: Array<[string, string]> = []) {
+  if (typeof value === "string") out.push([at, value])
+  else if (Array.isArray(value)) value.forEach((item, index) => fields(item, [], `${at}.${index}`, out))
   else if (value && typeof value === "object")
-    for (const [key, item] of Object.entries(value)) if (!skip.includes(key)) strings(item, [], out)
+    for (const [key, item] of Object.entries(value)) if (!skip.includes(key)) fields(item, [], `${at}.${key}`, out)
   return out
 }
 
@@ -131,9 +139,13 @@ test("every new governance route sends no credentials and no absolute paths, in 
         await appendEventOnly(run.id, "draft_created", { draftId: "draft_x", type: "patch", content: "" })
         await addApprovalEvent(run.id, "apr_disclose", {
           approvalType: "patch_apply",
-          title: `Approve changes to ${outside}`,
+          // Repeats QUERY_CANARY, named in the check output, bare: a secret named
+          // in one field of a response must leave every field of that response.
+          title: `Approve changes to ${outside} after QUERY_CANARY`,
           source: "workflow",
-          context: { command: `MY_SERVICE_KEY='SERVICE_CANARY' deploy ${outside}` },
+          context: {
+            command: `MY_SERVICE_KEY='SERVICE_CANARY' deploy ${outside} \\\\fileserver\\finance\\q4\\report.xlsx //fileserver/finance/q4/report.xlsx`,
+          },
         })
         await appendEventOnly(run.id, "approval_resolved", {
           approvalId: "apr_disclose",
@@ -143,7 +155,8 @@ test("every new governance route sends no credentials and no absolute paths, in 
         })
         await addApprovalEvent(run.id, "apr_disclose_two", { approvalType: "patch_apply", source: "workflow" })
         const chat = await Session.create({ title: "Review fixture token=TITLE_CANARY" })
-        for (const pattern of [`${outside}/*`, `${path.dirname(homePath)}/*`])
+        // The first pattern repeats the title's secret bare, as in Codex's revalidation fixture.
+        for (const pattern of [`${outside}/TITLE_CANARY/*`, `${path.dirname(homePath)}/*`])
           asks.push(
             Permission.ask({
               sessionID: chat.id,
@@ -180,14 +193,14 @@ test("every new governance route sends no credentials and no absolute paths, in 
       verification: ["bun test"],
     }
 
-    const swept: Array<[string, string[]]> = []
+    const swept: Array<[string, Array<[string, string]>]> = []
     for (const signedIn of [false, true]) {
       secret.mockResolvedValue({ serverPassword: signedIn ? "fixture-password" : undefined } as never)
       const audience = signedIn ? "operator" : "public"
       const read = async (route: string, body?: unknown, skip: string[] = []) => {
         const response = await call(route, signedIn, body)
         const data = await response.json()
-        swept.push([`${audience} ${body ? "POST" : "GET"} ${route} ${response.status}`, strings(data, skip)])
+        swept.push([`${audience} ${body ? "POST" : "GET"} ${route} ${response.status}`, fields(data, skip)])
         return { status: response.status, data }
       }
       const project = await read("/project", undefined, ["repository"])
@@ -210,16 +223,36 @@ test("every new governance route sends no credentials and no absolute paths, in 
       }
     }
 
+    const prefixes = [root, os.homedir(), "/fixture/"].flatMap((prefix) => [prefix, prefix.replace(/\\/g, "/")])
     const leaks = swept.flatMap(([route, values]) =>
-      values.flatMap((value) => [
-        ...canaries.filter((canary) => value.includes(canary)).map((canary) => `${route}: ${canary} in ${value}`),
-        ...[root, os.homedir(), "/fixture/"]
+      values.flatMap(([field, value]) => [
+        ...canaries
+          .filter((canary) => value.includes(canary))
+          .map((canary) => `${route} ${field}: ${canary} in ${value}`),
+        ...prefixes
           .filter((prefix) => value.includes(prefix))
-          .map((prefix) => `${route}: path ${prefix} in ${value}`),
-        ...(ABSOLUTE.test(value) ? [`${route}: absolute path in ${value}`] : []),
+          .map((prefix) => `${route} ${field}: path ${prefix} in ${value}`),
+        ...(ABSOLUTE.some((pattern) => pattern.test(value)) ? [`${route} ${field}: absolute path in ${value}`] : []),
       ]),
     )
     expect(leaks).toEqual([])
+    // Every string field was swept, not only titles: the runtime approval fields are all present.
+    const runtimeFields = swept
+      .filter(([route]) => route === "operator GET /runtime-approvals 200")
+      .flatMap(([, values]) => values.map(([field]) => field.replace(/\.\d+\./g, ".*.")))
+    for (const field of [
+      ".profile",
+      ".items.*.id",
+      ".items.*.runId",
+      ".items.*.title",
+      ".items.*.action",
+      ".items.*.detail",
+      ".items.*.risk.level",
+      ".items.*.risk.label",
+      ".items.*.risk.reason",
+      ".items.*.decide.tui",
+    ])
+      expect(runtimeFields).toContain(field)
     // The sweep covered every new route, including both preflight outcomes.
     expect(swept.map(([route]) => route.replace(runId, ":id"))).toEqual([
       "public GET /project 200",
@@ -234,8 +267,9 @@ test("every new governance route sends no credentials and no absolute paths, in 
       "operator POST /runs/preflight 400",
     ])
     // Paths stay useful: project-relative inside, home-relative for the operator, last part only otherwise.
-    const all = swept.flatMap(([, values]) => values).join("\n")
-    expect(all).toContain("notes/plan.md")
+    const all = swept.flatMap(([, values]) => values.map(([, value]) => value)).join("\n")
+    // Mapped from the absolute path in the intent, not taken from the relative change list.
+    expect(all).toContain("Update notes/plan.md from")
     expect(all).toContain("~/private-notes/plan.md")
     expect(all).toContain("~/…/plan.md")
     expect(all).toContain("…/notes.txt")

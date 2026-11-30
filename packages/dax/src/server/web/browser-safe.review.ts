@@ -80,28 +80,47 @@ export function redactCredentials(value: string, env?: NodeJS.ProcessEnv): strin
     .replace(TOKEN_FORMATS, REDACTED)
 }
 
-// An absolute POSIX path not preceded by a word character, a dot, a colon or
-// a slash (so URL paths and relative paths are left alone), a file:// URL, or
-// a Windows drive path.
-const SEGMENTS = String.raw`(?:[^\s"'<>:;,()[\]{}|*?\\/]+\/?)+`
+// Absolute paths in either slash style:
+// - POSIX paths not preceded by a word character, dot, colon, slash, tilde or
+//   backslash, so URL paths and relative paths are left alone;
+// - file:/// URLs;
+// - Windows drive paths with either separator (C:\Users\x, C:/Users/x);
+// - UNC network shares with either separator (\\server\share\x, //server/share/x).
+const PART = String.raw`[^\s"'<>:;,()[\]{}|*?\\/]+`
+const SEGMENTS = String.raw`(?:${PART}[\\/]?)+`
 const ABSOLUTE_PATH = new RegExp(
   [
     String.raw`file:\/\/\/` + SEGMENTS,
+    String.raw`(?<![\w.:/~\\])(?:\\\\|\/\/)${PART}[\\/]` + SEGMENTS,
+    String.raw`(?<![\w])[A-Za-z]:[\\/]` + String.raw`(?:${SEGMENTS})?`,
     String.raw`(?<![\w.:/~\\])\/` + SEGMENTS,
-    String.raw`(?<![\w])[A-Za-z]:\\(?:[^\s"'<>:;,()[\]{}|*?\\]+\\?)+`,
   ].join("|"),
   "g",
 )
 
+/** A folder in comparable form: forward slashes, no trailing slash, Windows drive paths lower-cased. */
+function comparable(folder: string) {
+  const forward = folder.replace(/\\/g, "/").replace(/\/+$/, "")
+  return /^[A-Za-z]:\//.test(forward) || forward.startsWith("//") ? forward.toLowerCase() : forward
+}
+
 function variants(folder: string) {
-  const resolved = path.resolve(folder)
+  // A folder already absolute in either platform's form is kept as given, so
+  // Windows folders are recognised on any host and POSIX ones on Windows.
+  const absolute = /^(?:[A-Za-z]:[\\/]|[\\/])/.test(folder)
+  const resolved = comparable(absolute ? folder : path.resolve(folder))
+  if (!resolved.startsWith("/") || resolved.startsWith("//")) return [resolved]
   // macOS reports temporary folders through /private as well as /var and /tmp.
   const alternate = resolved.startsWith("/private/") ? resolved.slice("/private".length) : `/private${resolved}`
   return [resolved, alternate]
 }
 
-function within(folder: string, target: string) {
-  return target === folder || target.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep)
+/** The part of target below folder, "" for the folder itself, undefined when outside it. */
+function below(folder: string, target: string): string | undefined {
+  const key = /^[a-z]:\//.test(folder) || folder.startsWith("//") ? target.toLowerCase() : target
+  if (key === folder) return ""
+  if (key.startsWith(folder + "/")) return target.slice(folder.length + 1)
+  return undefined
 }
 
 function lastPart(target: string) {
@@ -109,26 +128,31 @@ function lastPart(target: string) {
   return trimmed.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
 }
 
+function isFilesystemRoot(folder: string) {
+  return /^[a-z]:$/i.test(folder) || folder === "" || folder === "/"
+}
+
 export function createBrowserSafe(options: BrowserSafeOptions) {
   const roots = options.projectRoots
-    .filter((root) => root && path.resolve(root) !== path.parse(path.resolve(root)).root)
+    .filter(Boolean)
     .flatMap(variants)
-  const home = variants(options.home ?? os.homedir()).filter((folder) => folder !== path.parse(folder).root)
+    .filter((root) => !isFilesystemRoot(root))
+  const home = variants(options.home ?? os.homedir()).filter((folder) => !isFilesystemRoot(folder))
 
   function mapPath(match: string) {
     const raw = match.startsWith("file:///") ? match.slice("file://".length) : match
     const trailing = /[\\/]$/.test(raw) ? "/" : ""
     const target = raw.replace(/\\/g, "/").replace(/\/+$/, "") || "/"
     for (const root of roots) {
-      if (within(root, target)) return (path.relative(root, target) || ".") + trailing
+      const relative = below(root, target)
+      if (relative !== undefined) return (relative || ".") + trailing
     }
-    const name = lastPart(target)
+    const name = /^[A-Za-z]:$/.test(lastPart(target)) ? "" : lastPart(target)
     for (const folder of home) {
-      if (within(folder, target)) {
-        if (options.audience === "public") return target === folder ? "~" : `~/…/${name}${trailing}`
-        const relative = path.relative(folder, target)
-        return (relative ? `~/${relative}` : "~") + trailing
-      }
+      const relative = below(folder, target)
+      if (relative === undefined) continue
+      if (options.audience === "public") return relative ? `~/…/${name}${trailing}` : "~"
+      return (relative ? `~/${relative}` : "~") + trailing
     }
     return name ? `…/${name}${trailing}` : "…"
   }
@@ -139,10 +163,13 @@ export function createBrowserSafe(options: BrowserSafeOptions) {
     return redactCredentials(redacted, options.env).replace(ABSOLUTE_PATH, mapPath)
   }
 
-  /** Applies the redaction to every string in a structure, keys left as they are. */
-  function deep<T>(value: T): T {
+  /**
+   * Applies the redaction to every string in a structure, keys left as they
+   * are. A secret named anywhere in `learnFrom` (by default the value itself;
+   * routes pass the whole evidence they read) is removed from every field.
+   */
+  function deep<T>(value: T, learnFrom: unknown = value): T {
     const walked = redactDeep(value, options.env)
-    // A secret named in one field is removed from every field of the response.
     const strings: string[] = []
     const collect = (item: unknown): void => {
       if (typeof item === "string") strings.push(item)
@@ -150,6 +177,7 @@ export function createBrowserSafe(options: BrowserSafeOptions) {
       else if (item && typeof item === "object") Object.values(item).forEach(collect)
     }
     collect(value)
+    if (learnFrom !== value) collect(learnFrom)
     const learned = [...new Set(strings.flatMap((item) => namedSecrets(item)))].sort((a, b) => b.length - a.length)
     const visit = (item: unknown): unknown => {
       if (typeof item === "string") return text(item, learned)
