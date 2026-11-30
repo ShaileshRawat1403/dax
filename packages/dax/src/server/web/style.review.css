@@ -4150,8 +4150,18 @@ button.tray-chip[aria-expanded="true"] {
   color: var(--gov-warn);
   font-weight: 500;
 }
+/* Safeguards wrap as whole cards: short values share a row, and a card never
+   gets so narrow that a word breaks. */
 .gov-safeguard-list {
-  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+}
+.gov-safeguard-list > .gov-safeguard {
+  flex: 1 1 140px;
+}
+.gov-safeguard-list > .gov-safeguard:has(.gov-safeguard-command),
+.gov-safeguard-list > .gov-safeguard:has(.gov-safeguard-names) {
+  flex-basis: 100%;
 }
 :root[data-theme="light"] .command {
   background: var(--raised);
@@ -4224,6 +4234,13 @@ button.tray-chip[aria-expanded="true"] {
   }
 }
 @media (max-width: 759px) {
+  /* Four review tabs and the download button share one line on a phone. */
+  .review-bar .tabs {
+    gap: 0;
+  }
+  .review-bar:has([data-view="inspector"]) .tabs button {
+    padding: 0 7px;
+  }
   /* With the pane switch in the top bar there is room for the mark only. */
   .workspace:has(#pane-switch:not([hidden])) .brand-name {
     display: none;
