@@ -9,7 +9,7 @@ import { diagnoseProviderAuth, expectedGoogleOauthClientIds, type AuthDiagnostic
 import { providerFailureNextStep, providerLaneLabel } from "@/provider/diagnostics"
 import { Project } from "@/project/project"
 import { Vcs } from "@/project/vcs"
-import { detectPythonEnvironment } from "@/cli/cmd/tui/util/environment"
+import { detectPythonEnvironment } from "@/dax/environment"
 import { checkWorkerSandbox, type WorkerSandboxCheck } from "@/worker/worker-sandbox"
 
 export type DoctorReadiness = "ready" | "degraded" | "blocked"

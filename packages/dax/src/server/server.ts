@@ -1,10 +1,10 @@
+import { WebReviewRoutes } from "./web/review"
 import { BusEvent } from "@/bus/bus-event"
-import { Bus } from "@/bus"
+import { streamInstanceEvents } from "./instance-events"
 import { Log } from "../util/log"
 import { describeRoute, generateSpecs, validator, resolver } from "hono-openapi"
 import { Hono } from "hono"
 import { cors } from "hono/cors"
-import { streamSSE } from "hono/streaming"
 import { basicAuth } from "hono/basic-auth"
 import z from "zod"
 import { Provider } from "../provider/provider"
@@ -229,6 +229,7 @@ export namespace Server {
         .route("/experimental", ExperimentalRoutes())
         .route("/session", SessionRoutes())
         .route("/runs", RunRoutes())
+        .route("/review", WebReviewRoutes())
         .route("/rao", RaoRoutes())
         .route("/soothsayer", SoothsayerRoutes())
         .route("/flowright", FlowrightRoutes())
@@ -503,44 +504,7 @@ export namespace Server {
               },
             },
           }),
-          async (c) => {
-            log.info("event connected")
-            return streamSSE(c, async (stream) => {
-              stream.writeSSE({
-                data: JSON.stringify({
-                  type: "server.connected",
-                  properties: {},
-                }),
-              })
-              const unsub = Bus.subscribeAll(async (event) => {
-                await stream.writeSSE({
-                  data: JSON.stringify(event),
-                })
-                if (event.type === Bus.InstanceDisposed.type) {
-                  stream.close()
-                }
-              })
-
-              // Send heartbeat every 30s to prevent WKWebView timeout (60s default)
-              const heartbeat = setInterval(() => {
-                stream.writeSSE({
-                  data: JSON.stringify({
-                    type: "server.heartbeat",
-                    properties: {},
-                  }),
-                })
-              }, 30000)
-
-              await new Promise<void>((resolve) => {
-                stream.onAbort(() => {
-                  clearInterval(heartbeat)
-                  unsub()
-                  resolve()
-                  log.info("event disconnected")
-                })
-              })
-            })
-          },
+          streamInstanceEvents,
         )
         .notFound((c) => c.json({ error: "Not found" }, 404)) as unknown as Hono,
   )

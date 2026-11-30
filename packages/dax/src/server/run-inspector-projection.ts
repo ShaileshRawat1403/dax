@@ -1027,13 +1027,13 @@ export function buildRunInspectorProjectionV1(input: {
 export function authorityUnreadable(
   runId: string,
   reason: z.infer<typeof AuthorityUnreadable>["reason"],
-): RunInspectorReadResultV1 {
+): z.infer<typeof AuthorityUnreadable> {
   return { schemaVersion: "run-inspector.v1", kind: "authority_unreadable", runId, reason }
 }
 
 export function legacyUnsupported(
   runId: string,
   reason: z.infer<typeof LegacyUnsupported>["reason"],
-): RunInspectorReadResultV1 {
+): z.infer<typeof LegacyUnsupported> {
   return { schemaVersion: "run-inspector.v1", kind: "legacy_unsupported", runId, reason }
 }

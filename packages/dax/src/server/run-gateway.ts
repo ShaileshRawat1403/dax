@@ -57,6 +57,7 @@ import {
   buildRunInspectorProjectionV1,
   legacyUnsupported,
   type RunInspectorReadResultV1,
+  type RunInspectorProjectionV1,
 } from "./run-inspector-projection"
 
 type RunMeta = {
@@ -1371,7 +1372,73 @@ export namespace RunGateway {
    * when this invocation validated one canonical event snapshot and returns
    * its sequence/cursor.
    */
-  export async function getInspectorProjection(runId: string): Promise<RunInspectorReadResultV1> {
+  export function getInspectorProjection(runId: string): Promise<RunInspectorReadResultV1> {
+    return inspectRun(runId, (projection) => projection)
+  }
+
+  export async function getWorkerReview(runId: string, includesDirectory?: (directory: string) => boolean) {
+    // Canonical events are stored by run ID. First confirm the session belongs
+    // to the project selected by the server's directory middleware.
+    const session = await Session.get(runId)
+    if (includesDirectory && !includesDirectory(session.directory)) throw new Session.IdentityMismatchError(runId)
+
+    return inspectRun(runId, (projection, state) => {
+      if (projection.contract.workflowClass !== "worker_run") return { kind: "not_worker" as const }
+      return {
+        kind: "worker_review" as const,
+        runId,
+        status: projection.canonicalStatus,
+        intent: projection.invocationIntent.intent,
+        repository: projection.invocationIntent.repoPath,
+        createdAt: projection.contract.createdAt,
+        currentStep: state.status === "running" ? state.steps.find((step) => step.stepId === state.currentStepId)?.title.slice(0, 160) : undefined,
+        safeguards: {
+          risk: projection.contract.riskLevel,
+          timeoutMs: projection.contract.timeoutMs,
+          allowedPaths: projection.contract.limits.scope.targetFiles,
+          forbiddenPaths: projection.contract.limits.scope.avoidAreas,
+          checks: projection.contract.limits.postconditions.validationCommands,
+          network: projection.workerEvidence.sandbox
+            ? {
+                mode: projection.workerEvidence.sandbox.network,
+                enforcement: projection.workerEvidence.sandbox.egressEnforcement,
+                hosts: projection.workerEvidence.sandbox.egressAllowHosts,
+                deniedCount: projection.workerEvidence.egressDenialCount,
+              }
+            : null,
+          sandbox: projection.workerEvidence.sandbox
+            ? {
+                provider: projection.workerEvidence.sandbox.provider,
+                filesystem: projection.workerEvidence.sandbox.filesystem,
+              }
+            : null,
+        },
+        changes: projection.mutationEvidence.changedPaths,
+        changeCount: projection.mutationEvidence.changedPathCount,
+        patch: state.draft?.type === "patch" ? state.draft.content : null,
+        activity: projection.chronology.items.map(({ eventType, occurredAt }) => ({ eventType, occurredAt })),
+        verification: {
+          checks: projection.verificationEvidence.checks,
+          checksOmittedCount: projection.verificationEvidence.checksOmittedCount,
+        },
+        approvals: projection.approvals
+          .filter((approval) => approval.type === "patch_apply")
+          .map(({ approvalId, status, title, reason, expectedConsequence, risk, decidedAt, decidedBy }) => ({
+            approvalId, status, title, reason, expectedConsequence, risk, decidedAt, decidedBy,
+          })),
+        error: state.error ? { code: state.error.code, message: state.error.message } : null,
+        completion: {
+          proof: projection.completion.genericCompletionProof?.decision ?? null,
+          integrityWarning: projection.completion.integrityWarning,
+        },
+      }
+    })
+  }
+
+  async function inspectRun<T>(
+    runId: string,
+    present: (projection: RunInspectorProjectionV1, state: CanonicalRunState) => T,
+  ): Promise<T | Exclude<RunInspectorReadResultV1, RunInspectorProjectionV1>> {
     initialize()
 
     let authority: Awaited<ReturnType<typeof getRunAuthority>>
@@ -1432,7 +1499,7 @@ export namespace RunGateway {
     }
 
     try {
-      return buildRunInspectorProjectionV1({ runId, contract, state, events })
+      return present(buildRunInspectorProjectionV1({ runId, contract, state, events }), state)
     } catch {
       // Schema/projection failures are evidence that the supposedly canonical
       // snapshot cannot be read truthfully, not a reason to offer a partial
@@ -1822,13 +1889,18 @@ export namespace RunGateway {
     }
   }
 
-  export async function getOverview(limit = 25): Promise<RunOverviewResponse> {
+  export async function getOverview(
+    limit = 25,
+    workflowClass?: "worker_run",
+    includesDirectory?: (directory: string) => boolean,
+  ): Promise<RunOverviewResponse> {
     initialize()
 
     const runIds: string[] = []
     for await (const session of Session.list()) {
+      if (includesDirectory && !includesDirectory(session.directory)) continue
       const meta = await readRunMeta(session.id)
-      if (!meta?.sourceSystem) continue
+      if (!meta?.sourceSystem || (workflowClass && meta.workflowClass !== workflowClass)) continue
       runIds.push(session.id)
     }
 
@@ -1843,10 +1915,15 @@ export namespace RunGateway {
       .filter((item) => {
         if (!["created", "queued", "running", "waiting_approval"].includes(item.status)) return false
         const ageMs = now - Date.parse(item.updatedAt)
-        if (item.status === "waiting_approval" && ageMs > STALE_THRESHOLD_MS) return false
+        if (!workflowClass && item.status === "waiting_approval" && ageMs > STALE_THRESHOLD_MS) return false
         return true
       })
-      .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      .sort((a, b) => {
+        const reviewPriority = workflowClass
+          ? Number(b.status === "waiting_approval") - Number(a.status === "waiting_approval")
+          : 0
+        return reviewPriority || Date.parse(b.updatedAt) - Date.parse(a.updatedAt)
+      })
       .slice(0, limit)
 
     const recentRuns = listItems
