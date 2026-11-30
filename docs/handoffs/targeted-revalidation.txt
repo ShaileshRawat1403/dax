@@ -1,0 +1,61 @@
+DAX Tier 2 targeted revalidation
+
+Reviewed the two fast-forwards against artifacts/revalidation-fix-trust-project-isolation.md and artifacts/revalidation-web-governance.md. Both remote pushes matched the requested pins. Paths below start at packages/dax/src/.
+
+Final CI
+Trust run 46339525474 passed on Ubuntu, macOS and Windows.
+https://github.com/ShaileshRawat1403/dax/actions/runs/46339525474
+Governance run 46339529408 passed on Ubuntu and macOS. The Windows Test step failed with 2,481 passed, 40 skipped and one failure.
+https://github.com/ShaileshRawat1403/dax/actions/runs/46339529408/job/141587633191
+
+fix/trust-project-isolation @ 8a9a80b652c0b08b7885d9cbb9bcf6f50e3a36b3
+FIX FIRST on the trust-design guarantee. Both original reporting defects are fixed.
+
+The directory is the correct key for a report. Config walks up from Instance.directory, and each directory has its own cached instance. Discovery in A preserved B's withheld tool count. Reading sibling folders A, B, then cached A returned A, B, A. Disposing the instances cleared both directory reports. The web consumer at the governance tip now reads withheldFor(Instance.directory).
+
+High — The handoff's worktree-level decision relies on a digest of the executable definition being reviewed. Two sibling MCP definitions with the same server name and different command arguments produced identical digests. config/config.ts:200 stores the name alone, project/trust.ts:348 hashes that name, and project/trust.ts:374 accepts the saved digest for the worktree. The directory split is sound for reporting. The shared decision can treat materially different sibling configurations as the same approval.
+
+Failing invariant: create two sibling directories in one Git worktree with separate dax.json files. In each, define the same disabled local MCP server and give its harmless echo command a different argument. Load each Config separately. Assert the directories share a trust root and their reported trust digests differ. The shared-root assertion passed and the distinct-digest assertion failed. This was a config-only comparison with no trust grant, MCP launch or command execution. The same digest behavior held on the old pin 8ace57f3. It matters here because the handoff explicitly relies on the exact-set guarantee when retaining worktree-wide trust.
+
+feat/web-governance @ db48287bd164d01912f5a1c615688ed97d495c57
+FIX FIRST on response redaction and the authenticated runtime-approval guidance.
+
+High — Runtime approval fields are sanitized separately at server/web/runtime-approvals.review.ts:82 and :87. Line 104 returns the assembled items directly. The fix promises to redact a named credential wherever it recurs in a response. A fixture named a marker in the session title and repeated it as plain text in a permission pattern. Authenticated GET /review/runtime-approvals returned 200 with the title masked and the same marker visible in detail. A passwordless server returned 403 for that route.
+
+Medium — The path recognizer at server/web/browser-safe.review.ts:87 covers POSIX paths, file URLs and drive-letter paths. A canonical approval command containing an ordinary Windows UNC share path retained that whole path in GET /review/runs/<id>/inspector. Confirmed HTTP 200 and the literal fixture host, share and filename in both passwordless and authenticated responses. This was Windows-format evidence served on macOS. The original POSIX path and quoted credential cases passed.
+
+Medium — Independent of the UNC disclosure, the Windows CI gate caught a path-display regression at server/web/review-disclosure.test.ts:239. The log reports:
+    error: expect(received).toContain(expected)
+    Expected to contain: "~/private-notes/plan.md"
+    Received excerpt: "Update …/plan.md from …/plan.md and …/notes.txt"
+    2481 pass, 40 skip, 1 fail
+The matcher at server/web/browser-safe.review.ts:103 uses platform separators, while line 121 converts the candidate to forward slashes. This accounts for an operator home path falling back to a basename.
+
+Medium — The runtime page restricts the copied command to an HTTP(S) origin and has removed the CLI resolve command. The command issued for the loopback fixture contained no credentials, approval ID, shell substitution or decision. The recommended workflow still fails in the mode required to see it. With the correct password, the attached TUI opened the selected fixture session, then showed “Inspector request failed (401)” and offered no actionable canonical decision. SDK headers go to the client at cli/cmd/tui/context/sdk.tsx:25, while cli/cmd/tui/routes/session/canonical-inspector-source.tsx:32 uses the raw fetch exposed at cli/cmd/tui/context/sdk.tsx:101. The authenticated attach issue predates the new guidance. The separate cross-process CLI-denial bug is documented for the approval-core owner in artifacts/handoff-cli-deny.md.
+
+Findings verified as closed on their original fixtures
+
+• Browser checks at 1440×950 and 390×844 showed the medium patch card's own approve/deny commands, and the critical card's own deny plus the session-review command. Neither card copied another approval's ID. The multi-approval heading rendered at both widths.
+• The timed-out check no longer gets the clean headline. Tests for error, skipped, unrecognized and omitted results passed.
+• The original plugin URL credential, Inspector quoted password, POSIX path, runtime session-title assignment and rejected preflight command canaries passed the targeted tests. The runtime path and title in the independent fixture were also individually masked.
+• Cross-origin preflight rejection and the storage/Git no-side-effect checks passed.
+• Both copies of the new trust fix have the same stable patch ID, 58fa46c59b0f346ca827907e9ca71335e3ee5801 (8a9a80b6 and c02e430d).
+
+Route coverage
+
+The supplied review-disclosure.test.ts includes preflight only in the signed-in half at line 201. The dedicated preflight test checks the passwordless denial separately. I independently called the five data endpoints in all three configurations:
+
+Route                           Passwordless     Password set, no credentials     Authenticated
+GET /review/project                  200                     401                       200
+GET /review/runs/<id>                200                     401                       200
+GET /review/runs/<id>/inspector      200                     401                       200
+GET /review/runtime-approvals        403                     401                       200
+POST /review/runs/preflight          403                     401                       200
+
+The targeted tests also exercised the authenticated preflight 400 response. The sweep deliberately excludes the existing repository-location fields and the run detail's byte-exact patch. Its passing canaries do not establish a whole-response confidentiality guarantee.
+
+Independent test results
+
+• Used bun install --frozen-lockfile in two detached worktrees with Bun 1.4.0. Ran bun test against the unchanged reviewer-regressions.test.ts. At db48287b three passed and one failed. At 8a9a80b6 the two trust cases yielded one pass and one failure. In both cases the old sibling test asks for a directory-specific report using a worktree root, and receives undefined. The adapted sibling test checks the same isolation property through the correct key and passes. The old test failure is not the reason for FIX FIRST.
+• The trust-review-regressions.test.ts, trust.test.ts and content-cache.test.ts run passed 14/14. The six governance files covering disclosure, preflight, runtime approvals, trust, decision briefs and the earlier reviewer regressions passed 29/29.
+• GitHub Actions ran the full platform gates. Local work was limited to targeted tests, synthetic fixtures and source comparisons. Both detached review trees finished clean. Neither reviewed branch was edited or merged. The requested CLI handoff was left as an ignored artifact for Claude's future commit.
