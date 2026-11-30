@@ -1,5 +1,6 @@
 import { createDaxClient, type Event } from "@dax-ai/sdk/v2"
 import { createSimpleContext } from "./helper"
+import { withDefaultHeaders } from "./sdk-fetch"
 import { createGlobalEmitter } from "@solid-primitives/event-bus"
 import { batch, onCleanup, onMount } from "solid-js"
 
@@ -97,8 +98,9 @@ export const { use: useSDK, provider: SDKProvider } = createSimpleContext({
     })
 
     // Expose the (possibly overridden) fetch so components can make raw requests
-    // through the same transport as sdk.client (worker RPC in local mode, native in server mode)
-    const sdkFetch: typeof fetch = props.fetch ?? globalThis.fetch
+    // through the same transport as sdk.client (worker RPC in local mode, native in server mode),
+    // with the same headers, so an attached TUI authenticates its raw requests too.
+    const sdkFetch: typeof fetch = withDefaultHeaders(props.fetch ?? globalThis.fetch, props.headers)
 
     return { client: sdk, event: emitter, url: props.url, fetch: sdkFetch }
   },
