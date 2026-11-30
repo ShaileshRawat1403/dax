@@ -3727,7 +3727,13 @@ button.tray-chip[aria-expanded="true"] {
   min-width: 0;
   color: var(--text-3);
   font-size: 12px;
-  overflow-wrap: anywhere;
+}
+/* A narrow main column shortens a phase name rather than splitting the word;
+   the full state is still read out from the hidden text beside it. */
+.gov-phase-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .gov-phase-mark {
   height: 4px;
