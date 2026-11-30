@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -38,9 +38,9 @@ describe("checkout git record", () => {
     const { checkout, common, baseCommit } = repoWithWorktree("plain")
     const record = await recordCheckoutGit({ checkoutPath: checkout, gitCommonDir: common, baseCommit, runId: "run" })
     try {
-      expect(record.workTree).toBe(realpathSync(checkout))
-      expect(record.gitDir).toBe(join(realpathSync(common), "worktrees", "run"))
-      expect(record.gitDir).not.toBe(realpathSync(common))
+      expect(record.workTree).toBe(realpathSync.native(checkout))
+      expect(record.gitDir).toBe(join(realpathSync.native(common), "worktrees", "run"))
+      expect(record.gitDir).not.toBe(realpathSync.native(common))
       expect(checkoutGit(checkout)).toEqual(record)
     } finally {
       forgetCheckoutGit(checkout)
@@ -122,5 +122,52 @@ describe("checkout git record", () => {
     }
     expect(existsSync(checkout)).toBeFalse()
     expect(existsSync(record.gitDir)).toBeFalse()
+    expect(checkoutGit(checkout)).toBeUndefined()
+  })
+
+  test("normalizes aliased and Windows 8.3 short paths without weakening worktree ownership", async () => {
+    const { repo, checkout, common, baseCommit } = repoWithWorktree("mixed-canonical-paths")
+    const other = repoWithWorktree("mixed-canonical-other")
+    let aliasedRepo = repo
+    if (process.platform === "win32") {
+      const shortRes = Bun.spawnSync(["cmd", "/c", `for %I in ("${repo}") do @echo %~sI`])
+      const candidate = shortRes.stdout.toString().trim()
+      if (shortRes.exitCode === 0 && candidate) aliasedRepo = candidate
+    } else {
+      aliasedRepo = join(root, "mixed-canonical-alias")
+      symlinkSync(repo, aliasedRepo)
+    }
+
+    const aliasedCheckout = join(aliasedRepo, ".dax", "worker-checkouts", "run")
+    const aliasedCommon = join(aliasedRepo, ".git")
+
+    let foreignReason: unknown
+    await recordCheckoutGit({
+      checkoutPath: aliasedCheckout,
+      gitCommonDir: other.common,
+      baseCommit,
+      runId: "run",
+    }).catch((error) => {
+      foreignReason = error
+    })
+    expect(String(foreignReason)).toContain("outside")
+
+    const record = await recordCheckoutGit({
+      checkoutPath: aliasedCheckout,
+      gitCommonDir: aliasedCommon,
+      baseCommit,
+      runId: "run",
+    })
+    try {
+      expect(record.workTree).toBe(realpathSync.native(checkout))
+      expect(record.gitDir).toBe(join(realpathSync.native(common), "worktrees", "run"))
+      expect(checkoutGit(aliasedCheckout)).toEqual(record)
+      expect(checkoutGit(checkout)).toEqual(record)
+      await removeCheckout({ repoPath: repo, checkoutPath: aliasedCheckout })
+    } finally {
+      forgetCheckoutGit(aliasedCheckout)
+    }
+    expect(checkoutGit(aliasedCheckout)).toBeUndefined()
+    expect(checkoutGit(checkout)).toBeUndefined()
   })
 })

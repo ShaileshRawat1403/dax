@@ -76,7 +76,9 @@ describe("worker checkout cleanup", () => {
       repo,
       other,
       registered: () =>
-        git(repo, "worktree", "list", "--porcelain").includes(`worktree ${realpathSync(root)}/other-worktree`),
+        git(repo, "worktree", "list", "--porcelain").includes(
+          `worktree ${realpathSync.native(root).replaceAll("\\", "/")}/other-worktree`,
+        ),
       bringBack: () => renameSync(offline, other),
     }
   }

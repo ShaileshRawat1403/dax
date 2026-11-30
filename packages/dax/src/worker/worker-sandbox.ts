@@ -238,7 +238,7 @@ export function linuxGuardedHome(
   // Every folder between the home folder and a credential store, home included.
   const candidates = new Set<string>()
   for (const path of hidden) {
-    for (let dir = dirname(path); isWithin(dir, realHome); dir = dirname(dir)) {
+    for (let dir = posix.dirname(path); isWithin(dir, realHome); dir = posix.dirname(dir)) {
       candidates.add(dir)
       if (dir === realHome) break
     }
@@ -249,8 +249,9 @@ export function linuxGuardedHome(
   // a symlinked folder stays a symlink and its target is left to the masks.
   const listings = new Map<string, HostDirEntry[]>()
   for (const dir of [...candidates].sort((a, b) => a.split("/").length - b.split("/").length)) {
-    if (dir !== realHome && !listings.has(dirname(dir))) continue
-    if (dir !== realHome && listings.get(dirname(dir))!.find((e) => e.name === basename(dir))?.kind !== "dir") continue
+    if (dir !== realHome && !listings.has(posix.dirname(dir))) continue
+    if (dir !== realHome && listings.get(posix.dirname(dir))!.find((e) => e.name === posix.basename(dir))?.kind !== "dir")
+      continue
     const entries = listDir(dir)
     if (entries) listings.set(dir, entries)
   }
@@ -259,7 +260,7 @@ export function linuxGuardedHome(
   for (const [dir, entries] of listings) {
     args.push("--tmpfs", dir)
     for (const entry of entries) {
-      const child = join(dir, entry.name)
+      const child = posix.join(dir, entry.name)
       if (hidden.has(child) || listings.has(child)) continue
       if (entry.kind === "symlink" && entry.target !== undefined) args.push("--symlink", entry.target, child)
       else args.push("--ro-bind-try", child, child)
@@ -425,7 +426,7 @@ export function buildWorkerSandboxPlan(input: {
     const secretMasks = linuxSecretMasks(
       sensitive,
       input.inspectPath,
-      (realPath) => guardedHome.hidden.has(realPath) && guardedHome.guarded.has(dirname(realPath)),
+      (realPath) => guardedHome.hidden.has(realPath) && guardedHome.guarded.has(posix.dirname(realPath)),
     )
     // Re-bind the worker's own state dirs read-write over the read-only root so
     // the CLI can persist its runtime state. `-try` tolerates a dir that does

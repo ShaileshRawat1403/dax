@@ -34,12 +34,41 @@ export type CheckoutGit = {
 
 const records = new Map<string, CheckoutGit>()
 
+/**
+ * Resolve a path through symlinks/junctions and Windows 8.3 short names so
+ * host inputs match canonical paths returned by git (e.g. --absolute-git-dir).
+ * Throws if the target does not exist.
+ */
+function realPathStrict(target: string): string {
+  const resolved = realpathSync.native(target)
+  if (process.platform === "win32" && /^\\\\\?\\[A-Za-z]:\\/.test(resolved)) {
+    return resolved.slice(4)
+  }
+  return resolved
+}
+
+/**
+ * Canonicalize a checkout path for map lookups and deletions, walking up to the
+ * nearest existing ancestor when the leaf directory has already been removed.
+ */
 function canonical(checkoutPath: string): string {
-  try {
-    return realpathSync(checkoutPath)
-  } catch {
-    // A checkout that no longer exists has no record either; the lookup misses.
-    return path.resolve(checkoutPath)
+  const absolute = path.resolve(checkoutPath)
+  let current = absolute
+  const tail: string[] = []
+  for (;;) {
+    try {
+      return path.join(realPathStrict(current), ...tail)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        // A path that cannot be resolved has no matching canonical record.
+        return absolute
+      }
+      const parent = path.dirname(current)
+      if (parent === current) return absolute
+      tail.unshift(path.basename(current))
+      current = parent
+    }
   }
 }
 
@@ -94,9 +123,9 @@ export async function recordCheckoutGit(input: {
   baseCommit: string
   runId: string
 }): Promise<CheckoutGit> {
-  const workTree = realpathSync(input.checkoutPath)
-  const common = realpathSync(input.gitCommonDir)
-  const gitDir = realpathSync(await readGit(["rev-parse", "--absolute-git-dir"], workTree))
+  const workTree = realPathStrict(input.checkoutPath)
+  const common = realPathStrict(input.gitCommonDir)
+  const gitDir = realPathStrict(await readGit(["rev-parse", "--absolute-git-dir"], workTree))
 
   // It must be this repository's per-worktree dir, and that dir must point back
   // at this checkout.
@@ -104,7 +133,7 @@ export async function recordCheckoutGit(input: {
     throw new Error(`checkout ${workTree} resolved to git dir ${gitDir}, outside ${path.join(common, "worktrees")}`)
   }
   const backPointer = readFileSync(path.join(gitDir, "gitdir"), "utf8").trim()
-  if (canonical(path.dirname(path.resolve(gitDir, backPointer))) !== workTree) {
+  if (realPathStrict(path.dirname(path.resolve(gitDir, backPointer))) !== workTree) {
     throw new Error(`git dir ${gitDir} does not belong to checkout ${workTree}`)
   }
 
@@ -185,7 +214,7 @@ type LinkState =
 function linkState(record: CheckoutGit): LinkState {
   try {
     const backPointer = readFileSync(path.join(record.gitDir, "gitdir"), "utf8").trim()
-    if (canonical(path.dirname(path.resolve(record.gitDir, backPointer))) !== record.workTree) {
+    if (realPathStrict(path.dirname(path.resolve(record.gitDir, backPointer))) !== record.workTree) {
       return { repairable: false }
     }
   } catch {

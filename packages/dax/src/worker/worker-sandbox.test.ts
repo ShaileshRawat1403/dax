@@ -511,6 +511,55 @@ describe("worker sandbox", () => {
     expect(result.guarded.has("/h/.config")).toBeFalse()
   })
 
+  test("keeps POSIX guest paths in nested linuxGuardedHome plans while preserving host listHostDir semantics", () => {
+    const listing: Record<string, HostDirEntry[]> = {
+      "/h": [
+        { name: ".cargo", kind: "dir" },
+        { name: ".config", kind: "dir" },
+      ],
+      "/h/.cargo": [
+        { name: "credentials.toml", kind: "other" },
+        { name: "config.toml", kind: "other" },
+      ],
+      "/h/.config": [{ name: "gh", kind: "dir" }],
+    }
+    const inspect = (target: string) => {
+      if (target === "/h/.cargo/credentials.toml") return { kind: "file" as const, realPath: target }
+      if (target === "/h/.config/gh") return { kind: "dir" as const, realPath: target }
+      return null
+    }
+    const plan = buildWorkerSandboxPlan({
+      command: ["codex"],
+      cwd: unitTmpRepo,
+      network: "none",
+      platform: "linux",
+      which: found,
+      home: "/h",
+      listDir: (dir) => listing[dir] ?? null,
+      inspectPath: inspect,
+    })
+    expect(plan.command).toContain("/h/.cargo")
+    expect(plan.command).toContain("/h/.cargo/config.toml")
+    expect(plan.command).not.toContain("/h/.cargo/credentials.toml")
+    expect(plan.command).not.toContain("/dev/null")
+    expect(plan.command.some((arg) => arg.startsWith("\\h") || arg.includes("\\.cargo") || arg.includes("\\.config"))).toBeFalse()
+
+    const hostDir = mkdtempSync(join(tmpdir(), "dax-host-listdir-"))
+    try {
+      mkdirSync(join(hostDir, "subdir"))
+      writeFileSync(join(hostDir, "note.txt"), "ok\n")
+      const entries = listHostDir(hostDir)
+      expect(entries).toEqual(
+        expect.arrayContaining([
+          { name: "subdir", kind: "dir" },
+          { name: "note.txt", kind: "other" },
+        ]),
+      )
+    } finally {
+      rmSync(hostDir, { recursive: true, force: true })
+    }
+  })
+
   test.skipIf(process.platform === "win32")("denies a symlinked credential store on macOS at its resolved location too", () => {
     const root = mkdtempSync(join("/var/tmp", "dax-mac-deny-"))
     try {
