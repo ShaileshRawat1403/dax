@@ -43,4 +43,6 @@ test("reduced motion turns off every animation and transition", () => {
   const block = css.match(/@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?\n\}/)?.[0] ?? ""
   expect(block).toContain("animation: none !important")
   expect(block).toContain("transition: none !important")
+  // Dialog backdrops fade in, and are not covered by the universal selector.
+  expect(block).toContain("::backdrop")
 })
