@@ -1,0 +1,86 @@
+DAX Tier 2 validation
+Reviewer: Codex. Builder: Claude. Maintainer owns the merge.
+
+Verdicts and gates
+
+FIX FIRST   fix/trust-project-isolation
+            8ace57f3deb0f9c33279e1729bf9d6c8886af0ac, based on 04a028f62a45a87038a691274c6f4d39340a0f14
+            CI success on Ubuntu, macOS and Windows. Local full suite 2,412 passed, 0 failed.
+            https://github.com/ShaileshRawat1403/dax/actions/runs/46295344317
+
+FIX FIRST   feat/web-governance, chunk 1
+            cb917bc1e463118c08315c1649507e60dec80e2f, reviewed from 60b06f14342a702643021c90d0d1253bcb702255
+            CI success on Ubuntu, macOS and Windows. Local full suite 2,505 passed, 0 failed.
+            https://github.com/ShaileshRawat1403/dax/actions/runs/46295347437
+
+FIX FIRST   feat/web-governance, chunk 2 and current branch tip
+            ff900a9a21b04f66f078efa143a717e9571b897c, reviewed from cb917bc1e463118c08315c1649507e60dec80e2f
+            CI success on Ubuntu, macOS and Windows. Local full suite 2,513 passed, 0 failed.
+            https://github.com/ShaileshRawat1403/dax/actions/runs/46295351218
+
+All three passed the high-severity audit, typecheck and lint on macOS arm64 with Bun 1.4.0. Audit covered 745 packages with 36 advisories below high. An additional typecheck on each pin ran all five Turbo tasks with zero cache hits. No branch edits or merges. Both remote branch tips and origin/main matched their expected SHAs at the final read.
+
+Findings by severity
+
+Locations below are relative to packages/dax/src/ at the named SHA. All credentials, paths, sessions and approvals used as evidence were disposable fixtures.
+
+HIGH   Governance chunk 1 and tip. A pending approval card can copy a decision for a different patch.
+       server/web/client.review.js:603 at cb917bc1, line 634 at ff900a9a. server/web/governance.review.js:43 chooses the first pending approval from the entire run.
+       Repro: record two pending patch_apply approvals with distinct IDs, the first medium and the second critical. Open the Approval tab and inspect both cards' Copy commands. At both pins the second card, titled “Second fixture change,” offered approve and deny for apr_fixture, the first card's ID. Its own ID was apr_other_fixture. An operator following that card can decide the wrong patch. It also offers an approve command on a critical card.
+
+HIGH   Governance chunk 2. The passwordless Inspector returns part of a credential and a full local path.
+       server/web/inspector.review.ts:16, :62 and :133, through server/web/review.ts:245.
+       Repro: create a canonical run with a fixture absolute path in the intent and a quoted, multiword fixture password in an approval's command. Read GET /review/runs/<id>/inspector without configuring a server password. It returned HTTP 200, /fixture/absolute/notes.txt, and the suffix SECOND_CANARY. The attached Inspector test also reproduces the partial redaction at the final presenter. The handoff's single-token fixtures passed.
+
+HIGH   Governance chunk 2. The runtime approvals response returns unredacted session titles and absolute paths.
+       server/web/runtime-approvals.review.ts:88 and :93. The existing test even expects an absolute external_directory pattern in the response at server/web/review-runtime-approvals.test.ts (the detail assertion).
+       Repro: create a session titled “Review fixture token=TITLE_CANARY” and leave an external_directory request pending for /fixture/absolute/notes.txt. An authenticated GET /review/runtime-approvals returned both strings verbatim. Authentication limited the audience. The privacy-sensitive risk classification was correct.
+
+HIGH   Trust fix and both governance chunks. Discovery in one project can erase another project's withheld tool report.
+       project/trust.ts:433 and tool/registry.ts:234 at 8ace57f3. The plugin discovery writers share the same last-loaded-root mechanism at project/trust.ts:469 and :475.
+       Repro: load clean A, then B containing one withheld .dax/tool/report.ts. Call ToolRegistry.pluginIds() in A. B's withheld tool count changes from 1 to 0. No concurrent calls are needed. The web presenter treats an empty report with no trust record as nothing_to_trust. The test demonstrates incorrect reporting. It did not grant trust to B or execute its tool.
+       Failing reviewer test: “trust report survives discovery in another project”.
+
+HIGH   Governance chunk 1 and tip. A plugin URL query credential reaches the signed-in browser.
+       server/web/review.ts:65 at cb917bc1. The mapping removes URL user information and preserves the query.
+       Repro: configure an untrusted project with a fixture plugin URL ending in ?token=PLUGIN_CANARY. An authenticated GET /review/project returned PLUGIN_CANARY inside trust.names.plugins at both pins. A passwordless request returned counts without names.
+
+HIGH   Governance chunk 1 and tip. A low-risk decision can claim checks passed after a timeout or runner error.
+       server/web/governance.review.js:48, :69 and :85 at cb917bc1. At server/web/client.review.js:709 the low-risk layout also hides the detailed check count.
+       Repro: call decisionBrief with one pending low-risk approval, low safeguards risk, recorded network evidence, and one timed_out check. The headline was “Low risk, checks passed, sandbox confirmed.” The warning list was empty and the computed count was “0 of 1 check passed”. The same result occurred for error and skipped. All three are supported statuses at sdlc/check-types.ts:20.
+       Failing reviewer test: “decision brief reserves the clean headline for passing checks”.
+
+MEDIUM Trust fix and both governance chunks. Two working directories in the same Git worktree can return each other's withheld config, even without tool discovery.
+       config/config.ts:350 and project/trust.ts:447 at 8ace57f3. Config loads walk upward from Instance.directory at config/config.ts:207. Each directory has its own cached instance at project/instance.ts:33. The report has only a worktree key.
+       Repro: in one Git worktree, give a/dax.json and b/dax.json distinct local MCP entries. Read the config and report from a, b, then cached a. The reported MCP names were a, b, b. This is distinct from the last-loaded-root discovery bug.
+       Failing reviewer test: “trust report matches the config for a cached working directory”.
+
+MEDIUM Governance chunk 2. The advertised CLI decision can leave the original runtime request waiting.
+       server/web/runtime-approvals.review.ts:106 at ff900a9a. The separate CLI process checks its own Permission.list() at server/run-gateway.ts:1637. The live wait is stored in the requesting process at governance/next.ts:272.
+       Repro: leave an adapted external_directory permission pending in the running server. Execute the exact CLI deny command offered by /review/runtime-approvals from another process in the same fixture repo and DAX home. The CLI exited 0 and printed “Approval … denied.” A fresh request to the original server still listed the same pending permission. A separate CLI decision on an ordinary patch did reach the open browser, in approximately 5.3 seconds.
+
+LOW    Governance chunk 2. Preflight echoes rejected command text into its error response.
+       server/web/review.ts:216 and server/worker-launch-request.ts:42 at ff900a9a.
+       Repro: submit a same-origin, authenticated preflight with a deliberately unsupported verification command containing a fixture credential marker and absolute path. The 400 response included both. These values came from the caller. This is a failure of the requested response-redaction rule with lower exposure than the stored Inspector evidence.
+
+Other observed behavior and limits
+
+• The existing worker review returns raw patch content at ff900a9a, server/web/review.ts:230. A passwordless GET /review/runs/<id> returned HTTP 200 with an inert credential marker inside the patch. This behavior predates the Inspector and the handoff deliberately preserves it for byte-exact review. A blanket secret-free response guarantee would require an explicit decision about who may retrieve that exact payload. The older /review/project response also includes the absolute repository location at cb917bc1, server/web/review.ts:160.
+• The existing SSE endpoint forwards the complete event object at server/instance-events.ts:17. The new review client opens that endpoint at cb917bc1, server/web/client.review.js:2008. Filtering for event types in the client happens after delivery.
+• Preflight returned 200 for a valid authenticated request, 403 in passwordless read-only mode and 403 for a different loopback Origin. The preflight test passed its before/after storage, Git status, HEAD, refs and run-list checks, and verified zero createRun calls. Runtime approvals returned 403 on a passwordless server. Inspector and runtime approvals both returned 401 for a request without credentials on a password-protected server. The Inspector rejected an unrelated Origin with 403. The sibling-project exclusion tests for Inspector and runtime approvals passed.
+• The TUI environment module has the same Git blob before and after the move (77242c1c6e7849595b0d304ed1f1ab9117815b9d). The permission-risk module diff consists of a comment and an import path. app.tsx, permission.tsx, rao-pane.tsx and doctor/index.ts change only imports. The run-gateway diff adds projected approval, sandbox, network and completion fields in getWorkerReview. No decision handler changed in that diff.
+• A real standalone TUI denied a fixture patch. Chrome displayed “Denied by operator in the TUI.” about 5.3 seconds after TUI launch. A separate standalone click on an approval recorded tui-operator, then the synthetic fixture's approval path reported HTTP 500; that fixture had an empty draft and did not establish successful patch application.
+• A password-authenticated dax attach opened the fixture session and displayed two approvals, but its canonical pane showed “Inspector request failed (401)”. Repro: attach with the server password and --session pointing to a canonical pending run. The SDK client gets headers at cli/cmd/tui/context/sdk.tsx:25. The raw fetch exposed at :101 and used by cli/cmd/tui/routes/session/canonical-inspector-source.tsx:32 does not inherit those headers. Those files match the governance base byte for byte. The live attached decision round trip therefore remains unverified. The same-process event integration test passed.
+• At 1440×950 and 390×844, both pins displayed the decision brief and opened Changes without a page error or document-width overflow. At ff900a9a Alt+4 selected Inspector at both widths. At 390×844 the reported inherited overlap was visible in bounding boxes. At the tip the search button spanned x=123–155 and the pane switch x=131–259 on the same row (server/web/style.review.css:2051). A seeded sessionStorage task draft prefilled the composer, cleared the key and generated zero run-creation POSTs. The chat-side producer remains deferred as the handoff states.
+
+Commands and controls
+
+• Inspected artifacts/handoff-fix-trust-project-isolation.md, artifacts/handoff-web-governance-chunk1.md and artifacts/handoff-web-governance-chunk2.md against their exact Git trees. Ran git bundle list-heads on all three bundles, the two requested bundle fetches and all three requested pushes, including the intermediate governance refspec. Verified ancestry with git merge-base --is-ancestor cb917bc1 ff900a9a. Used git ls-remote to confirm both remote tips and main.
+• git show 8ace57f3 | git patch-id --stable and git show fd9f424 | git patch-id --stable both returned 0d2306f4bcc45838583ca7001bfe3faa3e05f594. The commit-message-free diff bytes also had identical SHA-256 hashes, 0ad4a02edec18ae8d27f404d84bb156057307f8828b23c7e960f5ceb0518f9b4.
+• git worktree add --detach on each pin. In each tree ran bun install --frozen-lockfile, bun audit --audit-level high, bun run typecheck, bun run lint and bun run test. Rechecked types with TURBO_FORCE=true bun run typecheck. Local full suites ran serially with separate DAX_TEST_HOME directories. A preliminary sandboxed trust-suite run failed to bind test sockets. The reported totals are from completed runs with loopback access. All three detached worktrees finished clean.
+• Trust negative control in the reviewer worktree: bun test packages/dax/src/project/trust.test.ts -t 'trust and withheld configuration stay' passed on the pin with 10 assertions. Substituting main's config.ts via git show 04a028f:packages/dax/src/config/config.ts made that same test fail at project/trust.test.ts:96, where the missing entry for A reached isEmpty(undefined). This happens before the assertion about C cited in the handoff. Restored config.ts from HEAD and verified git diff --exit-code.
+• The included reviewer tests are outside the repository and deliberately fail on the affected pins. Set REVIEW_TEST to the absolute path of reviewer-regressions.test.ts. From the relevant installed worktree run:
+    8ace57f3   bun test "$REVIEW_TEST" -t 'trust report'          → 2 failures
+    cb917bc1   bun test "$REVIEW_TEST" -t 'decision brief'        → 1 failure
+    ff900a9a   bun test "$REVIEW_TEST" -t 'Inspector redacts'     → 1 failure
+• Browser checks used Playwright with headless Chrome against Server.listen from each pinned checkout on separate loopback ports. Requests used isolated DAX homes and seeded canonical runs. TUI checks used bun run --conditions=browser <pinned packages/dax/src/index.ts> in a PTY. CI was verified with gh run view <run-id> --json jobs,conclusion for each run linked above.
