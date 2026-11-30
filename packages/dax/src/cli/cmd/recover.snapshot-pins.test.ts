@@ -52,8 +52,14 @@ function crashAfterPin(): Pinned {
     cwd: PACKAGE,
     env: env(),
   })
-  expect(result.signalCode).toBe("SIGKILL")
-  return pinnedLine(result.stdout.toString())
+  const stdout = result.stdout.toString()
+  if (process.platform === "win32") {
+    expect(result.exitCode).not.toBe(0)
+    expect(stdout).not.toContain("DAX_FIXTURE_DONE")
+  } else {
+    expect(result.signalCode).toBe("SIGKILL")
+  }
+  return pinnedLine(stdout)
 }
 
 /** A real worker run paused right after its pins exist; resume() lets it carry on. */

@@ -514,7 +514,10 @@ describe("dax worker branch", () => {
 
   test("printed commands use only commit ids, even for a branch name with shell metacharacters", async () => {
     const { repo, run, snapshot } = await workerRun()
-    const name = "review/a;b$(id)'q\"r&s|t>u<v`w`!x"
+    const name =
+      process.platform === "win32"
+        ? "review/a;b$(id)'q&s`w`!x"
+        : "review/a;b$(id)'q\"r&s|t>u<v`w`!x"
     expect(Bun.spawnSync(["git", "check-ref-format", "--branch", name]).exitCode).toBe(0)
 
     const result = await branch(run.runId, name)

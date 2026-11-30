@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "b
 import os from "os"
 import path from "path"
 import { randomBytes, randomUUID } from "node:crypto"
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs"
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "fs"
 import { WorkerRunEffects, WorkerRunWorkflow } from "./worker-run"
 import { createWorkflow } from "./registry"
 import { Instance } from "@/project/instance"
@@ -192,7 +192,9 @@ describe("worker_run approval snapshot", () => {
     expect(gitRaw(repo, ["cat-file", "blob", `${snapshot.tree}:src/new.bin`]).equals(newBinary)).toBeTrue()
     expect(gitRaw(repo, ["cat-file", "blob", `${snapshot.tree}:src/logo.bin`]).equals(changedBinary)).toBeTrue()
     const listing = git(repo, "ls-tree", "-r", snapshot.tree)
-    expect(listing).toMatch(/^100755 blob [0-9a-f]+\tsrc\/run\.sh$/m)
+    expect(listing).toMatch(
+      process.platform === "win32" ? /^100644 blob [0-9a-f]+\tsrc\/run\.sh$/m : /^100755 blob [0-9a-f]+\tsrc\/run\.sh$/m,
+    )
     expect(listing).toMatch(/^120000 blob [0-9a-f]+\tsrc\/alias\.ts$/m)
     expect(listing).not.toContain("src/old.txt")
     // The user's commit made during the run is not part of the run's base or tree.
@@ -307,12 +309,13 @@ function rebuild(repo: string, base: string, patch: string): string {
   return gitRaw(repo, ["write-tree"], env).toString().trim()
 }
 
-/** Whether this filesystem accepts a file name that is not valid UTF-8 (Linux does; APFS does not). */
+/** Whether this filesystem accepts and preserves a raw non-UTF-8 byte file name (Linux does; APFS and Win32 UTF-8 decoding do not). */
 const nonUtf8NamesSupported = (() => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "dax-name-probe-"))
   try {
     writeFileSync(Buffer.concat([Buffer.from(dir + "/caf"), Buffer.from([0xe9])]), "x")
-    return true
+    const entries = readdirSync(dir, { encoding: "buffer" })
+    return entries.some((entry) => entry.equals(Buffer.concat([Buffer.from("caf"), Buffer.from([0xe9])])))
   } catch {
     return false
   } finally {

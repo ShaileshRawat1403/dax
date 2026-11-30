@@ -56,6 +56,15 @@ export function currentBoot(): string | null {
   if (process.platform === "darwin") {
     return probe("/usr/sbin/sysctl", "-n", "kern.boottime")
   }
+  if (process.platform === "win32") {
+    return probe(
+      "powershell.exe",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')",
+    )
+  }
   return null
 }
 
@@ -65,6 +74,7 @@ export function currentBoot(): string | null {
  * not been reaped.
  */
 export function processStart(pid: number): string | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null
   if (process.platform === "linux") {
     try {
       const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
@@ -79,6 +89,15 @@ export function processStart(pid: number): string | null {
   if (process.platform === "darwin") {
     if (probe("/bin/ps", "-o", "stat=", "-p", String(pid))?.startsWith("Z")) return "zombie"
     return probe("/bin/ps", "-o", "lstart=", "-p", String(pid))
+  }
+  if (process.platform === "win32") {
+    return probe(
+      "powershell.exe",
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `try { $p = Get-Process -Id ${pid} -ErrorAction Stop; if ($p.StartTime) { $p.StartTime.ToUniversalTime().ToString('o') } } catch {}`,
+    )
   }
   return null
 }

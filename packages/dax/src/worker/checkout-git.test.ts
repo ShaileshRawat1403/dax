@@ -128,11 +128,15 @@ describe("checkout git record", () => {
   test("normalizes aliased and Windows 8.3 short paths without weakening worktree ownership", async () => {
     const { repo, checkout, common, baseCommit } = repoWithWorktree("mixed-canonical-paths")
     const other = repoWithWorktree("mixed-canonical-other")
-    let aliasedRepo = repo
+    let aliasedRepo: string
     if (process.platform === "win32") {
-      const shortRes = Bun.spawnSync(["cmd", "/c", `for %I in ("${repo}") do @echo %~sI`])
-      const candidate = shortRes.stdout.toString().trim()
-      if (shortRes.exitCode === 0 && candidate) aliasedRepo = candidate
+      const shortRes = Bun.spawnSync(["cmd", "/c", "for %I in (.) do @echo %~sI"], { cwd: repo })
+      const candidate = shortRes.stdout.toString().trim().replace(/^"|"$/g, "")
+      if (shortRes.exitCode === 0 && candidate && candidate !== realpathSync.native(repo)) {
+        aliasedRepo = candidate
+      } else {
+        aliasedRepo = repo.replace(/^[A-Za-z]:/, (drive) => drive.toLowerCase()).replaceAll("\\", "/")
+      }
     } else {
       aliasedRepo = join(root, "mixed-canonical-alias")
       symlinkSync(repo, aliasedRepo)
