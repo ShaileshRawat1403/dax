@@ -3,6 +3,7 @@ import {
   activeStatuses,
   addRecentScope,
   checkSummary,
+  clampPane,
   createLatest,
   diffTotals,
   eventLabels,
@@ -13,7 +14,13 @@ import {
   matchesFilter,
   milestones,
   matchSections,
+  paneDefault,
+  paneKeyWidth,
+  paneMaximum,
+  paneSizes,
+  paneStorage,
   plural,
+  readPaneWidths,
   rankCommands,
   reviewProjectUrl,
   runSummary,
@@ -23,6 +30,7 @@ import {
   taskTemplates,
   visitBriefing,
   visiblePath,
+  writePaneWidth,
 } from "/review/model.js"
 
 import { createChat } from "/review/chat.js"
@@ -1350,7 +1358,9 @@ const shortcuts = [
   ["Esc", "Close a menu, editor, or the history panel"],
   [isMac ? "⌥ 1 2 3 4" : "Alt 1 2 3 4", "Switch review tabs: Changes, Checks, Approval, Inspector"],
   ["?", "Show keyboard shortcuts"],
-  ["← →", "Resize the review panel (divider focused)"],
+  ["← →", "Resize the focused pane divider (Shift for bigger steps)"],
+  ["Home End", "Smallest or largest width (divider focused)"],
+  ["Double-click", "Reset a pane divider to its usual width"],
 ]
 
 function projectCard(title, iconName) {
@@ -2974,10 +2984,108 @@ const runToggle = byId("runs-toggle")
 const taskPane = byId("task-pane-button")
 const reviewPane = byId("review-pane-button")
 
+/* ---------- Resizable panes ---------- */
+
+// Each separator resizes one pane. A width someone chose is kept per browser;
+// what applies on screen is that width held inside the room the window has.
+const paneStore = paneStorage()
+const chosenWidths = readPaneWidths(paneStore)
+const paneLabels = { sidebar: "Sidebar", review: "Review panel" }
+const paneControls = {
+  sidebar: { divider: byId("sidebar-divider"), property: "--sidebar-width" },
+  review: { divider: byId("review-divider"), property: "--review-width" },
+}
+const shownWidths = {}
+
+function paneShown(pane) {
+  if (pane === "sidebar") return !narrowScreen.matches && workspace.dataset.rail === "open"
+  return (
+    wideScreen.matches &&
+    workspace.dataset.review === "visible" &&
+    workspace.dataset.reviewHidden === undefined &&
+    workspace.dataset.reviewWide === undefined
+  )
+}
+
+/** Room each pane shares with the main column, given the other pane's width. */
+function paneRooms() {
+  const rail = wideScreen.matches ? byId("workspace").querySelector(".rail").offsetWidth : 0
+  const total = workspace.clientWidth - rail
+  const review = paneShown("review") ? paneSizes.review.min : 0
+  const sidebarRoom = total - review
+  const sidebar = paneShown("sidebar") ? clampPane("sidebar", paneWidth("sidebar"), sidebarRoom) : 0
+  return { sidebar: sidebarRoom, review: total - sidebar }
+}
+
+function paneWidth(pane) {
+  return chosenWidths[pane] ?? paneDefault(pane, globalThis.innerWidth)
+}
+
+function applyPanes() {
+  const rooms = paneRooms()
+  for (const [pane, { divider, property }] of Object.entries(paneControls)) {
+    const width = clampPane(pane, paneWidth(pane), rooms[pane])
+    shownWidths[pane] = width
+    workspace.style.setProperty(property, `${width}px`)
+    divider.setAttribute("aria-valuemin", String(paneSizes[pane].min))
+    divider.setAttribute("aria-valuemax", String(paneMaximum(pane, rooms[pane])))
+    divider.setAttribute("aria-valuenow", String(width))
+    divider.setAttribute("aria-valuetext", `${paneLabels[pane]} ${width} pixels wide`)
+  }
+}
+
+function choosePaneWidth(pane, width, { save = true } = {}) {
+  if (width === undefined) delete chosenWidths[pane]
+  else chosenWidths[pane] = clampPane(pane, width, paneRooms()[pane])
+  applyPanes()
+  if (save) writePaneWidth(paneStore, pane, chosenWidths[pane])
+}
+
+for (const [pane, { divider }] of Object.entries(paneControls)) {
+  const target = pane === "sidebar" ? byId("run-sidebar") : byId("review-panel")
+  const widthAt = (event) => {
+    const box = target.getBoundingClientRect()
+    return pane === "sidebar" ? event.clientX - box.left : box.right - event.clientX
+  }
+  divider.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    divider.setPointerCapture(event.pointerId)
+    divider.focus({ preventScroll: true })
+    workspace.dataset.resizing = pane
+  })
+  divider.addEventListener("pointermove", (event) => {
+    if (divider.hasPointerCapture(event.pointerId)) choosePaneWidth(pane, widthAt(event), { save: false })
+  })
+  divider.addEventListener("lostpointercapture", () => {
+    if (workspace.dataset.resizing !== pane) return
+    delete workspace.dataset.resizing
+    writePaneWidth(paneStore, pane, chosenWidths[pane])
+  })
+  divider.addEventListener("dblclick", () => {
+    choosePaneWidth(pane, undefined)
+    announce(`${paneLabels[pane]} width reset`)
+  })
+  divider.addEventListener("keydown", (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return
+    const next = paneKeyWidth(pane, shownWidths[pane], event.key, {
+      shift: event.shiftKey,
+      room: paneRooms()[pane],
+    })
+    if (next === undefined) return
+    event.preventDefault()
+    choosePaneWidth(pane, next)
+  })
+}
+new globalThis.ResizeObserver(() => applyPanes()).observe(workspace)
+wideScreen.addEventListener("change", applyPanes)
+narrowScreen.addEventListener("change", applyPanes)
+
 function setRail(open) {
   const sidebar = byId("run-sidebar")
   const hadFocus = sidebar.contains(document.activeElement)
   workspace.dataset.rail = open ? "open" : "closed"
+  applyPanes()
   runToggle.setAttribute("aria-expanded", String(open))
   runToggle.setAttribute("aria-label", open ? "Hide workspace history" : "Show workspace history")
   // A closed rail is not rendered, so focus inside it would fall back to the
@@ -2998,6 +3106,7 @@ function setReviewVisible(visible) {
   byId("review-divider").hidden = !visible
   byId("pane-switch").hidden = !visible
   if (!visible) focusPane("task")
+  applyPanes()
 }
 
 function syncRail() {
@@ -3123,6 +3232,7 @@ function setReviewPanel({
   widen.setAttribute("aria-pressed", String(wide && !hidden))
   widen.setAttribute("aria-label", wide && !hidden ? "Restore task pane" : "Widen review panel")
   widen.title = widen.getAttribute("aria-label")
+  applyPanes()
 }
 
 byId("review-toggle").addEventListener("click", () => {
@@ -3209,45 +3319,6 @@ globalThis.addEventListener("resize", () => {
   syncTitleToggle()
 })
 syncRail()
-
-const divider = byId("review-divider")
-const reviewPanel = byId("review-panel")
-
-function resizeReview(width) {
-  const bounds = workspace.getBoundingClientRect()
-  const maximum = Math.min(720, Math.floor(bounds.width * 0.48))
-  const next = Math.min(maximum, Math.max(330, Math.round(width)))
-  workspace.style.setProperty("--review-width", `${next}px`)
-}
-
-new globalThis.ResizeObserver(([entry]) => {
-  if (entry.contentRect.width < 330) return
-  divider.setAttribute("aria-valuemax", String(Math.min(720, Math.floor(workspace.clientWidth * 0.48))))
-  divider.setAttribute("aria-valuenow", String(Math.round(entry.contentRect.width)))
-}).observe(reviewPanel)
-
-divider.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0) return
-  event.preventDefault()
-  divider.setPointerCapture(event.pointerId)
-  workspace.dataset.resizing = "true"
-})
-divider.addEventListener("pointermove", (event) => {
-  if (divider.hasPointerCapture(event.pointerId)) {
-    resizeReview(workspace.getBoundingClientRect().right - event.clientX)
-  }
-})
-divider.addEventListener("lostpointercapture", () => {
-  delete workspace.dataset.resizing
-})
-divider.addEventListener("keydown", (event) => {
-  const delta = { ArrowLeft: 24, ArrowRight: -24 }[event.key]
-  if (event.key === "Home") resizeReview(330)
-  else if (event.key === "End") resizeReview(720)
-  else if (delta) resizeReview(reviewPanel.getBoundingClientRect().width + delta)
-  else return
-  event.preventDefault()
-})
 
 /* ---------- Theme ---------- */
 

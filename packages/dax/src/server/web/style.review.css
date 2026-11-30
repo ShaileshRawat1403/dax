@@ -24,6 +24,7 @@
   --on-accent: #ffffff;
   --accent-soft: rgb(113 130 242 / 0.18);
   --accent-text: #a9b6ff;
+  --focus: #8c9cff;
   --good: #8fcaa3;
   --good-soft: rgb(143 202 163 / 0.12);
   --bad: #f09e94;
@@ -74,6 +75,7 @@
   --on-accent: #ffffff;
   --accent-soft: rgb(65 79 196 / 0.1);
   --accent-text: #3846b0;
+  --focus: #3846b0;
   --good: #2c6847;
   --good-soft: #e3efe7;
   --bad: #a1372b;
@@ -124,7 +126,7 @@ kbd {
   font-family: var(--mono);
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 ::selection {
@@ -305,7 +307,7 @@ select {
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -1px;
   border-color: transparent;
 }
@@ -521,6 +523,7 @@ select:focus-visible {
 
 /* ---------- Sidebar ---------- */
 .sidebar {
+  position: relative;
   grid-column: 2;
   grid-row: 1;
   display: flex;
@@ -1963,35 +1966,76 @@ button.file-row:hover {
   overflow-wrap: anywhere;
 }
 
-/* ---------- Divider ---------- */
-#review-divider {
+/* ---------- Pane dividers ---------- */
+/* An 8px hit area over the pane edge. The visible line appears on hover, while
+   dragging, and as the focus ring when the divider has keyboard focus. */
+.pane-divider {
   display: none;
   position: absolute;
-  z-index: 2;
-  inset: 0 auto 0 -4px;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
   width: 8px;
   cursor: col-resize;
   touch-action: none;
 }
-#review-divider::after {
+#review-divider {
+  left: -4px;
+}
+#sidebar-divider {
+  right: -4px;
+}
+.pane-divider::after {
   content: "";
   position: absolute;
   inset: 0 3px;
-  transition: background 120ms;
+  border-radius: 2px;
+  transition: background-color 150ms ease-out;
 }
-#review-divider:hover::after,
-#review-divider:focus-visible::after,
-.workspace[data-resizing] #review-divider::after {
+.pane-divider::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--focus);
+  opacity: 0;
+  transform: translate(-50%, -50%) scaleY(0.6);
+  transition:
+    opacity 150ms ease-out,
+    transform 150ms ease-out;
+}
+.pane-divider:hover::after,
+.workspace[data-resizing="sidebar"] #sidebar-divider::after,
+.workspace[data-resizing="review"] #review-divider::after {
   background: var(--accent);
 }
-#review-divider:focus-visible {
+.pane-divider:focus-visible {
   outline: none;
+}
+.pane-divider:focus-visible::after {
+  background: var(--focus);
+}
+.pane-divider:focus-visible::before {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+.workspace[data-resizing] * {
+  transition: none !important;
 }
 
 /* ---------- Responsive ---------- */
+@media (min-width: 760px) {
+  #sidebar-divider {
+    display: block;
+  }
+}
 @media (min-width: 1120px) {
   .workspace[data-review="visible"] .panes {
-    grid-template-columns: minmax(0, 1fr) min(48vw, var(--review-width, clamp(380px, 36vw, 640px)));
+    grid-template-columns: minmax(0, 1fr) var(--review-width, clamp(380px, 36vw, 640px));
   }
   .workspace[data-review="visible"][data-review-hidden] .panes {
     grid-template-columns: minmax(0, 1fr);

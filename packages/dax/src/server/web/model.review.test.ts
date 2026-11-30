@@ -463,6 +463,14 @@ test("pane widths stay between the pane minimum and the room beside the main col
   expect(model.paneMaximum("review", Number.POSITIVE_INFINITY)).toBe(720)
 })
 
+test("an unresized review panel scales with the window; the sidebar starts at its usual width", () => {
+  expect(model.paneDefault("review", 1440)).toBe(518)
+  expect(model.paneDefault("review", 900)).toBe(380)
+  expect(model.paneDefault("review", 3000)).toBe(640)
+  expect(model.paneDefault("review", Number.NaN)).toBe(420)
+  expect(model.paneDefault("sidebar", 1440)).toBe(272)
+})
+
 test("arrow keys move each separator the way the arrow points", () => {
   expect(model.paneKeyWidth("sidebar", 272, "ArrowRight", { room: 1400 })).toBe(288)
   expect(model.paneKeyWidth("sidebar", 272, "ArrowLeft", { room: 1400 })).toBe(256)

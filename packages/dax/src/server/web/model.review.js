@@ -700,6 +700,15 @@ export const paneSizes = {
 export const mainMinimum = 420
 export const paneStorageKey = "dax-workspace-panes"
 
+/**
+ * A pane's width before anyone resizes it. The review panel scales with the
+ * window, as it did before panes were resizable.
+ */
+export function paneDefault(pane, viewport) {
+  if (pane === "review" && Number.isFinite(viewport)) return Math.min(640, Math.max(380, Math.round(viewport * 0.36)))
+  return paneSizes[pane].initial
+}
+
 /** The widest a pane may be when it shares `room` pixels with the main column. */
 export function paneMaximum(pane, room) {
   const { min, max } = paneSizes[pane]
