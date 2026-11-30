@@ -2988,6 +2988,105 @@ button.tray-chip[aria-expanded="true"] {
     opacity: 0.35;
   }
 }
+/* ---------- Motion ---------- */
+/* Short, quiet movement: 150ms for hover and press, 200ms for things that
+   appear, 250ms for progress. Only opacity, transform and colour move, so
+   nothing reflows. The reduced-motion block below turns all of it off. */
+:root {
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --motion-fast: 150ms;
+  --motion: 200ms;
+  --motion-slow: 250ms;
+}
+.icon-button,
+.button,
+.text-button,
+.segmented button,
+.tabs button,
+.tool-button,
+.nav-row,
+.run-link,
+.tray-chip,
+.filters button,
+.file-row,
+.meta-button,
+.gov-link,
+.home-card,
+.workspace-menu-row,
+.composer-modes a,
+.send {
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+@keyframes enter-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes enter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes enter-side {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+@keyframes enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+@keyframes enter-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+/* Each of these runs once, when the element goes from hidden to shown. */
+#review:not([hidden]),
+#starter:not([hidden]),
+#project-page:not([hidden]),
+#chat-thread:not([hidden]) {
+  animation: enter-rise var(--motion) var(--ease-out);
+}
+.review-panel:not([hidden]) {
+  animation: enter-side var(--motion) var(--ease-out);
+}
+.view:not([hidden]) {
+  animation: enter-fade var(--motion-fast) var(--ease-out);
+}
+.popover:not([hidden]),
+.workspace-menu:popover-open,
+.palette[open],
+.sheet[open] {
+  animation: enter-pop var(--motion-fast) var(--ease-out);
+}
+.palette[open]::backdrop,
+.sheet[open]::backdrop {
+  animation: enter-fade var(--motion) var(--ease-out);
+}
+@media (max-width: 759px) {
+  .workspace[data-rail="open"] .sidebar {
+    animation: enter-left var(--motion) var(--ease-out);
+  }
+  .workspace[data-rail="open"] .rail-scrim {
+    animation: enter-fade var(--motion) var(--ease-out);
+  }
+  .workspace[data-focus="review"] .review-panel,
+  .workspace[data-focus="task"] .conversation {
+    animation: enter-fade var(--motion-fast) var(--ease-out);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
