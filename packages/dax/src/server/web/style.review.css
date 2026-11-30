@@ -1442,8 +1442,11 @@ select:focus-visible {
   display: none;
 }
 .empty-state {
-  padding: 28px 8px;
+  padding: 24px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
   color: var(--text-2);
+  font-size: 13.5px;
   text-align: center;
 }
 .view-summary {
@@ -2296,40 +2299,50 @@ button.file-row:hover {
 }
 
 /* ---------- Loading placeholders ---------- */
+/* Shaped like the content that replaces them, so nothing jumps on arrival. */
 .skeleton-list,
-.skeleton-thread {
+.skeleton-thread,
+.skeleton-cards {
   display: grid;
   gap: 10px;
 }
 .skeleton-list {
   padding: 16px 10px;
 }
-.skeleton-list span,
-.skeleton-thread span {
+:is(.skeleton-list, .skeleton-thread, .skeleton-cards) > span:not(.visually-hidden) {
   height: 14px;
   border-radius: 7px;
   background: linear-gradient(90deg, var(--hover) 0%, var(--selected) 50%, var(--hover) 100%);
   background-size: 200% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
 }
-.skeleton-list span:nth-child(2n) {
+.skeleton-list > span:not(.visually-hidden):nth-of-type(2n) {
   width: 72%;
+}
+.skeleton-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+  padding: 4px 0;
+}
+.skeleton-cards > span:not(.visually-hidden) {
+  height: 112px;
+  border-radius: var(--radius-lg);
 }
 .skeleton-thread {
   max-width: 560px;
   margin: 0 auto;
   text-align: left;
 }
-.skeleton-thread span {
+.skeleton-thread > span {
   height: 18px;
 }
-.skeleton-thread span:first-child {
+.skeleton-thread > span:first-child {
   width: 60%;
   justify-self: end;
   height: 44px;
   border-radius: 18px;
 }
-.skeleton-thread span:last-child {
+.skeleton-thread > span:last-child {
   height: 96px;
   border-radius: var(--radius-lg);
 }

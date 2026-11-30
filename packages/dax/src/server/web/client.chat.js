@@ -84,7 +84,10 @@ export function createChat({ navigate, setTitle }) {
         }
         setText(byId("chat-list-status"), items.length ? "" : "No conversations yet")
       })
-      .catch(() => setText(byId("chat-list-status"), "Could not load conversations."))
+      .catch(() => {
+        list.replaceChildren()
+        setText(byId("chat-list-status"), "Could not load conversations.")
+      })
       .finally(() => {
         listTask = undefined
         if (listDirty) {

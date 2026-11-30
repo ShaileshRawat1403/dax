@@ -194,6 +194,24 @@ function badge(status, text = statusLabel(status)) {
   return element
 }
 
+/**
+ * A shimmering placeholder shaped like what is loading. With a label it is a
+ * status message for screen readers; without one it is hidden from them.
+ */
+function skeleton(label, rows = 3, shape = "list") {
+  const wrap = node("div", undefined, `skeleton-${shape}`)
+  if (label) {
+    wrap.setAttribute("role", "status")
+    wrap.append(node("span", label, "visually-hidden"))
+  } else wrap.setAttribute("aria-hidden", "true")
+  for (let index = 0; index < rows; index += 1) {
+    const bar = node("span", undefined, "skeleton-bar")
+    bar.setAttribute("aria-hidden", "true")
+    wrap.append(bar)
+  }
+  return wrap
+}
+
 function announce(message) {
   const announcer = byId("announcer")
   announcer.textContent = ""
@@ -671,7 +689,7 @@ async function loadInspector(run) {
   const request = new AbortController()
   inspectorRequest = request
   const section = byId("inspector")
-  if (!section.childElementCount) section.append(node("p", "Loading the inspector…", "empty-state"))
+  if (!section.childElementCount) section.append(skeleton("Loading the inspector…", 4, "cards"))
   try {
     const data = await read(`/review/runs/${encodeURIComponent(run.runId)}/inspector`, request.signal)
     if (request.signal.aborted || selectedRun?.runId !== run.runId) return
@@ -1347,7 +1365,7 @@ function showSection(section) {
   byId("section-summary").textContent = info.summary
   byId("section-status").hidden = !info.endpoint
   byId("section-status").textContent = info.endpoint ? "Loading…" : ""
-  byId("project-body").replaceChildren()
+  byId("project-body").replaceChildren(...(info.endpoint ? [skeleton(undefined, 3, "cards")] : []))
   byId("launch-workspace-link").hidden = section !== "project" || !new URLSearchParams(location.search).has("project")
   if (!info.endpoint) renderGovernance()
 }
@@ -1812,7 +1830,7 @@ function renderConnection(server) {
     catalogRequest = new AbortController()
     const { signal } = catalogRequest
     summary.textContent = "Tools"
-    catalog.replaceChildren(node("p", "Loading tools…", "hint"))
+    catalog.replaceChildren(skeleton("Loading tools…", 3))
     try {
       const result = await read("/review/extensions/tools?" + new URLSearchParams({ name: server.name }), signal)
       if (signal.aborted) return
@@ -2029,7 +2047,7 @@ function renderGovernance() {
 
   const runtime = projectCard("Runtime tool approvals", "shield")
   runtime.id = "gov-runtime"
-  runtime.append(node("p", "Loading…", "hint"))
+  runtime.append(skeleton("Loading runtime approvals…", 2))
   body.append(runtime)
   loadRuntimeApprovals()
 

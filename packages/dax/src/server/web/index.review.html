@@ -306,7 +306,9 @@
           <section class="sidebar-conversations" aria-labelledby="conversations-label">
             <h2 id="conversations-label" class="history-label">Conversations</h2>
             <p id="chat-list-status" class="history-status" role="status">Loading conversations…</p>
-            <nav id="chat-list" aria-label="Conversations"></nav>
+            <nav id="chat-list" aria-label="Conversations">
+              <div class="skeleton-list" aria-hidden="true"><span></span><span></span></div>
+            </nav>
           </section>
           <h2 class="history-label">Governed worker runs</h2>
           <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
