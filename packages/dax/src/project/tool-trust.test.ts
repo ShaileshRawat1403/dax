@@ -229,7 +229,7 @@ describe("workspace trust for project tool files", () => {
     })
   })
 
-  test("an earlier trust record stays valid without tool files and never approves one", async () => {
+  test("an earlier trust record stays valid without tool files or MCP servers and never approves one", async () => {
     // The digest a record held before tool files were covered.
     const legacy = { plugins: ["pkg@1.0.0"], mcp: ["local"], install: ["/repo/.dax"] }
     const legacyDigest = createHash("sha256")
@@ -249,12 +249,17 @@ describe("workspace trust for project tool files", () => {
       await Config.get()
       const withheld = ProjectTrust.getWithheld()
       expect(withheld).toMatchObject({ mcp: ["local"], tools: [] })
+      // A record written the earlier way covered only the server's name; trust
+      // now covers its definition, so that record no longer approves it.
+      const namesOnly = createHash("sha256")
+        .update(JSON.stringify({ plugins: withheld.plugins, mcp: ["local"], install: withheld.install }))
+        .digest("hex")
+      const earlier = await ProjectTrust.trust(root, { ...withheld, mcpDefinitions: undefined })
+      expect(earlier.digest).toBe(namesOnly)
+      expect(await ProjectTrust.isTrusted(root, withheld)).toBe(false)
       const record = await ProjectTrust.trust(root, withheld)
-      expect(record.digest).toBe(
-        createHash("sha256")
-          .update(JSON.stringify({ plugins: withheld.plugins, mcp: ["local"], install: withheld.install }))
-          .digest("hex"),
-      )
+      expect(record.digest).not.toBe(namesOnly)
+      expect(record.digest).toBe(ProjectTrust.digest(withheld))
     })
     await session(async () => {
       expect(Object.keys((await Config.get()).mcp ?? {})).toEqual(["local"])
