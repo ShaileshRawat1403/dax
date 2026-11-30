@@ -20,6 +20,7 @@ import {
   ProjectedRun,
 } from "../run-contract"
 import { RunGateway } from "../run-gateway"
+import { Session } from "@/session"
 import { RunInspectorReadResultV1 } from "../run-inspector-projection"
 import { discoverAntigravityModels } from "@/worker/antigravity-models"
 import { AntigravityConversation } from "@/worker/antigravity-conversation"
@@ -352,10 +353,17 @@ export const RunRoutes = lazy(() =>
       validator("param", z.object({ runID: z.string() })),
       async (c) => {
         const runID = c.req.valid("param").runID
-        return c.json({
-          runId: runID,
-          approvals: await RunGateway.getApprovals(runID),
-        })
+        try {
+          return c.json({
+            runId: runID,
+            approvals: await RunGateway.getApprovals(runID),
+          })
+        } catch (error) {
+          if (error instanceof Session.IdentityMismatchError) {
+            return c.json({ error: "Run not found in this project." }, 404)
+          }
+          throw error
+        }
       },
     )
     .post(
@@ -390,6 +398,9 @@ export const RunRoutes = lazy(() =>
         try {
           return c.json(await RunGateway.resolveApproval(params.runID, params.approvalID, body))
         } catch (error) {
+          if (error instanceof Session.IdentityMismatchError) {
+            return c.json({ error: "Run not found in this project." }, 404)
+          }
           if (error instanceof ReviewedRunError)
             return c.json({ code: error.code, message: error.message, runId: error.runId }, error.status)
           throw error

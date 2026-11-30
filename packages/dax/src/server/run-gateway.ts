@@ -3,6 +3,7 @@ import { boundedText } from "@/server/run-inspector-projection"
 import { redactEvidenceText } from "@/worker/evidence-redaction"
 import { getProjectedRunState, getRunAuthority, hasRunEvents, readRunEvents } from "@/state/events/run-event-store"
 import { Instance } from "@/project/instance"
+import { Identifier } from "@/id/id"
 import { Session } from "@/session"
 import { Permission } from "@/governance"
 import { MessageV2 } from "@/session/message-v2"
@@ -1535,8 +1536,30 @@ export namespace RunGateway {
     }
   }
 
+  async function assertSessionDirectoryScope(runId: string): Promise<void> {
+    if (!Identifier.schema("session").safeParse(runId).success) return
+    try {
+      const session = await Session.get(runId)
+      if (!Instance.containsPath(session.directory)) {
+        throw new Session.IdentityMismatchError(runId)
+      }
+    } catch (error) {
+      if (!Storage.NotFoundError.isInstance(error)) throw error
+      const projectKeys = await Storage.list(["project"]).catch(() => [])
+      for (const key of projectKeys) {
+        const projectId = key.at(-1)
+        if (!projectId || projectId === Instance.project.id) continue
+        const foreign = await Storage.read<Session.Info>(["session", projectId, runId]).catch(() => undefined)
+        if (foreign) {
+          throw new Session.IdentityMismatchError(runId)
+        }
+      }
+    }
+  }
+
   export async function getApprovals(runId: string): Promise<ApprovalRecord[]> {
     initialize()
+    await assertSessionDirectoryScope(runId)
     const source = await loadGatewayAuthoritySource(runId)
     if (source.kind === "event-log") {
       return source.state.approvals
@@ -1579,10 +1602,11 @@ export namespace RunGateway {
     return []
   }
 
-  /** List durable worker patch approvals for sessions in the current project. */
+  /** List durable worker patch approvals for sessions within the current directory boundary. */
   export async function listPendingWorkerApprovals(): Promise<ApprovalRecord[]> {
     const approvals: ApprovalRecord[] = []
     for await (const session of Session.list()) {
+      if (!Instance.containsPath(session.directory)) continue
       if ((await readRunMeta(session.id))?.workflowClass !== "worker_run") continue
       try {
         const source = await loadGatewayAuthoritySource(session.id)
@@ -1613,6 +1637,7 @@ export namespace RunGateway {
 
   export async function resolveApproval(runId: string, approvalId: string, input: ResolveApprovalRequest) {
     initialize()
+    await assertSessionDirectoryScope(runId)
     const source = await loadGatewayAuthoritySource(runId)
     if (source.kind === "event-log") {
       const canonicalApproval = source.state.approvals.find((approval) => approval.approvalId === approvalId)
@@ -1939,7 +1964,7 @@ export namespace RunGateway {
   export async function getOverview(
     limit = 25,
     workflowClass?: "worker_run",
-    includesDirectory?: (directory: string) => boolean,
+    includesDirectory: (directory: string) => boolean = Instance.containsPath,
   ): Promise<RunOverviewResponse> {
     initialize()
 

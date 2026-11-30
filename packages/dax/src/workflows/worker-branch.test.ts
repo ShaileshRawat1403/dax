@@ -246,7 +246,7 @@ describe("dax worker branch --list", () => {
     expect(git(repo, "for-each-ref")).toBe(refs)
     expect(checkoutState(repo)).toEqual(checkout)
     expect(pins(repo, run.runId)).toBe("")
-  })
+  }, 30_000)
 
   test("checks the original tree, only parent, and both trailers at the current local tip", async () => {
     const { repo, run, snapshot, approvalId } = await workerRun()

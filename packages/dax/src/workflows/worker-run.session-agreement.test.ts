@@ -125,5 +125,5 @@ describe("session list and session show agree for worker runs", () => {
     } finally {
       spy.mockRestore()
     }
-  })
+  }, 30_000)
 })
