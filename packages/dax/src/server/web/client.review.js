@@ -3,6 +3,7 @@ import {
   activeStatuses,
   addRecentScope,
   checkSummary,
+  clampPane,
   createLatest,
   diffTotals,
   eventLabels,
@@ -13,7 +14,13 @@ import {
   matchesFilter,
   milestones,
   matchSections,
+  paneDefault,
+  paneKeyWidth,
+  paneMaximum,
+  paneSizes,
+  paneStorage,
   plural,
+  readPaneWidths,
   rankCommands,
   reviewProjectUrl,
   runSummary,
@@ -23,12 +30,14 @@ import {
   taskTemplates,
   visitBriefing,
   visiblePath,
+  writePaneWidth,
 } from "/review/model.js"
 
 import { createChat } from "/review/chat.js"
 import {
   decisionBrief,
   decisionNotice,
+  riskLevel,
   isReviewEvent,
   parseTaskDraft,
   pendingApprovals,
@@ -184,6 +193,24 @@ function badge(status, text = statusLabel(status)) {
   element.dataset.status = status ?? ""
   element.dataset.tone = statusTone(status)
   return element
+}
+
+/**
+ * A shimmering placeholder shaped like what is loading. With a label it is a
+ * status message for screen readers; without one it is hidden from them.
+ */
+function skeleton(label, rows = 3, shape = "list") {
+  const wrap = node("div", undefined, `skeleton-${shape}`)
+  if (label) {
+    wrap.setAttribute("role", "status")
+    wrap.append(node("span", label, "visually-hidden"))
+  } else wrap.setAttribute("aria-hidden", "true")
+  for (let index = 0; index < rows; index += 1) {
+    const bar = node("span", undefined, "skeleton-bar")
+    bar.setAttribute("aria-hidden", "true")
+    wrap.append(bar)
+  }
+  return wrap
 }
 
 function announce(message) {
@@ -536,21 +563,23 @@ function renderChecks(verification) {
   }
   for (const check of verification.checks) {
     const item = node("details", undefined, "check")
-    item.dataset.tone = statusTone(check.status)
+    // A check that neither passed nor failed (timed out, errored, skipped) is
+    // shown as a warning, never as passed.
+    const tone = statusTone(check.status)
+    item.dataset.tone = tone === "neutral" ? "warn" : tone
     const checkKey = check.id ?? `${check.label}\u0000${check.command}`
     item.open = openChecks.get(checkKey) ?? check.status === "failed"
     item.addEventListener("toggle", () => openChecks.set(checkKey, item.open))
     const header = node("summary")
     header.dataset.focusKey = `check:${checkKey}`
     const mark = node("span", undefined, "check-mark")
-    mark.append(icon(check.status === "passed" ? "check" : check.status === "failed" ? "x" : "chevron"))
+    mark.append(icon(check.status === "passed" ? "check" : check.status === "failed" ? "x" : "info"))
     const title = node("span", undefined, "check-title")
     title.append(node("strong", check.label), node("code", check.command))
     const meta = node("span", undefined, "check-meta")
-    meta.append(
-      node("span", statusLabel(check.status), "visually-hidden"),
-      node("span", formatDuration(check.durationMs)),
-    )
+    const outcome = badge(check.status)
+    if (item.dataset.tone === "warn") outcome.dataset.tone = "warn"
+    meta.append(outcome, node("span", formatDuration(check.durationMs), "check-duration"))
     header.append(mark, title, meta)
     item.append(header)
     const body = node("div", undefined, "check-body")
@@ -611,7 +640,13 @@ function renderApprovals(run) {
     card.append(head)
     if (approval.reason) card.append(node("p", approval.reason, "hint"))
     if (approval.risk && approval.risk !== "unknown") {
-      card.append(node("p", `Risk · ${approval.risk}`, "hint"))
+      const level = riskLevel(approval.risk)
+      const risk = node("p", undefined, "approval-risk")
+      const label = node("span", `${level[0].toUpperCase()}${level.slice(1)} risk`, "gov-risk")
+      label.dataset.risk = level
+      risk.append(label)
+      card.append(risk)
+      if (approval.status === "pending") card.dataset.risk = level
     }
     if (approval.decidedAt || approval.decidedBy) {
       const decision = node("p", "Decided", "hint")
@@ -663,7 +698,7 @@ async function loadInspector(run) {
   const request = new AbortController()
   inspectorRequest = request
   const section = byId("inspector")
-  if (!section.childElementCount) section.append(node("p", "Loading the inspector…", "empty-state"))
+  if (!section.childElementCount) section.append(skeleton("Loading the inspector…", 4, "cards"))
   try {
     const data = await read(`/review/runs/${encodeURIComponent(run.runId)}/inspector`, request.signal)
     if (request.signal.aborted || selectedRun?.runId !== run.runId) return
@@ -1210,10 +1245,16 @@ function renderSafeguardStrip(safeguards) {
   strip.hidden = !safeguards
   strip.replaceChildren()
   if (!safeguards) return
-  const title = node("h3", "Safeguards", "visually-hidden")
+  const items = safeguardItems(safeguards, project?.trust)
+  const warnings = items.filter((item) => item.tone === "warn").length
+  const title = node("h3", "Safeguards", "gov-safeguards-title")
   title.id = "gov-safeguards-title"
+  if (warnings) {
+    const count = node("span", `${warnings} to check`, "gov-safeguards-count")
+    title.append(" ", count)
+  }
   const list = node("dl", undefined, "gov-safeguard-list")
-  for (const item of safeguardItems(safeguards, project?.trust)) {
+  for (const item of items) {
     const wrap = node("div", undefined, "gov-safeguard")
     if (item.tone) wrap.dataset.tone = item.tone
     const value = node("dd")
@@ -1259,6 +1300,8 @@ function renderRun(run) {
     if (message) {
       toast(message)
       announce(message)
+    } else {
+      announce(`Run status: ${statusLabel(run.status)}`)
     }
   }
   setMode("run")
@@ -1296,7 +1339,13 @@ function renderRun(run) {
   byId("change-count").textContent = String(run.changeCount)
   const checkCount = byId("check-count")
   checkCount.textContent = checks.total ? (checks.failed ? `${checks.failed} failed` : String(checks.total)) : "0"
-  checkCount.dataset.tone = checks.failed ? "bad" : ""
+  checkCount.dataset.tone = checks.failed
+    ? "bad"
+    : checks.total && checks.passed < checks.total
+      ? "warn"
+      : checks.total
+        ? "good"
+        : ""
   const pendingApproval = run.approvals.some((approval) => approval.status === "pending")
   byId("approval-dot").hidden = !pendingApproval
   byId("review-pane-dot").hidden = !pendingApproval
@@ -1337,7 +1386,7 @@ function showSection(section) {
   byId("section-summary").textContent = info.summary
   byId("section-status").hidden = !info.endpoint
   byId("section-status").textContent = info.endpoint ? "Loading…" : ""
-  byId("project-body").replaceChildren()
+  byId("project-body").replaceChildren(...(info.endpoint ? [skeleton(undefined, 3, "cards")] : []))
   byId("launch-workspace-link").hidden = section !== "project" || !new URLSearchParams(location.search).has("project")
   if (!info.endpoint) renderGovernance()
 }
@@ -1350,7 +1399,9 @@ const shortcuts = [
   ["Esc", "Close a menu, editor, or the history panel"],
   [isMac ? "⌥ 1 2 3 4" : "Alt 1 2 3 4", "Switch review tabs: Changes, Checks, Approval, Inspector"],
   ["?", "Show keyboard shortcuts"],
-  ["← →", "Resize the review panel (divider focused)"],
+  ["← →", "Resize the focused pane divider (Shift for bigger steps)"],
+  ["Home End", "Smallest or largest width (divider focused)"],
+  ["Double-click", "Reset a pane divider to its usual width"],
 ]
 
 function projectCard(title, iconName) {
@@ -1800,7 +1851,7 @@ function renderConnection(server) {
     catalogRequest = new AbortController()
     const { signal } = catalogRequest
     summary.textContent = "Tools"
-    catalog.replaceChildren(node("p", "Loading tools…", "hint"))
+    catalog.replaceChildren(skeleton("Loading tools…", 3))
     try {
       const result = await read("/review/extensions/tools?" + new URLSearchParams({ name: server.name }), signal)
       if (signal.aborted) return
@@ -2017,7 +2068,7 @@ function renderGovernance() {
 
   const runtime = projectCard("Runtime tool approvals", "shield")
   runtime.id = "gov-runtime"
-  runtime.append(node("p", "Loading…", "hint"))
+  runtime.append(skeleton("Loading runtime approvals…", 2))
   body.append(runtime)
   loadRuntimeApprovals()
 
@@ -2590,7 +2641,26 @@ function syncComposer() {
       ? `Add ${new Intl.ListFormat("en").format(required)} to start.`
       : "Enter to start"
   }
+  speakComposerHint(hint.textContent)
   schedulePreflight()
+}
+
+/**
+ * Reads a changed composer hint aloud through the polite live region, once
+ * typing settles, and only while someone is working in the composer.
+ */
+let spokenHint = ""
+let hintTimer
+function speakComposerHint(text) {
+  globalThis.clearTimeout(hintTimer)
+  if (!text || text === spokenHint) return
+  const active = document.activeElement
+  if (!byId("task-dock").contains(active)) return
+  hintTimer = globalThis.setTimeout(() => {
+    if (!byId("task-dock").contains(document.activeElement)) return
+    spokenHint = text
+    announce(text)
+  }, 700)
 }
 
 /* ---------- Composer preflight ---------- */
@@ -2974,10 +3044,108 @@ const runToggle = byId("runs-toggle")
 const taskPane = byId("task-pane-button")
 const reviewPane = byId("review-pane-button")
 
+/* ---------- Resizable panes ---------- */
+
+// Each separator resizes one pane. A width someone chose is kept per browser;
+// what applies on screen is that width held inside the room the window has.
+const paneStore = paneStorage()
+const chosenWidths = readPaneWidths(paneStore)
+const paneLabels = { sidebar: "Sidebar", review: "Review panel" }
+const paneControls = {
+  sidebar: { divider: byId("sidebar-divider"), property: "--sidebar-width" },
+  review: { divider: byId("review-divider"), property: "--review-width" },
+}
+const shownWidths = {}
+
+function paneShown(pane) {
+  if (pane === "sidebar") return !narrowScreen.matches && workspace.dataset.rail === "open"
+  return (
+    wideScreen.matches &&
+    workspace.dataset.review === "visible" &&
+    workspace.dataset.reviewHidden === undefined &&
+    workspace.dataset.reviewWide === undefined
+  )
+}
+
+/** Room each pane shares with the main column, given the other pane's width. */
+function paneRooms() {
+  const rail = wideScreen.matches ? byId("workspace").querySelector(".rail").offsetWidth : 0
+  const total = workspace.clientWidth - rail
+  const review = paneShown("review") ? paneSizes.review.min : 0
+  const sidebarRoom = total - review
+  const sidebar = paneShown("sidebar") ? clampPane("sidebar", paneWidth("sidebar"), sidebarRoom) : 0
+  return { sidebar: sidebarRoom, review: total - sidebar }
+}
+
+function paneWidth(pane) {
+  return chosenWidths[pane] ?? paneDefault(pane, globalThis.innerWidth)
+}
+
+function applyPanes() {
+  const rooms = paneRooms()
+  for (const [pane, { divider, property }] of Object.entries(paneControls)) {
+    const width = clampPane(pane, paneWidth(pane), rooms[pane])
+    shownWidths[pane] = width
+    workspace.style.setProperty(property, `${width}px`)
+    divider.setAttribute("aria-valuemin", String(paneSizes[pane].min))
+    divider.setAttribute("aria-valuemax", String(paneMaximum(pane, rooms[pane])))
+    divider.setAttribute("aria-valuenow", String(width))
+    divider.setAttribute("aria-valuetext", `${paneLabels[pane]} ${width} pixels wide`)
+  }
+}
+
+function choosePaneWidth(pane, width, { save = true } = {}) {
+  if (width === undefined) delete chosenWidths[pane]
+  else chosenWidths[pane] = clampPane(pane, width, paneRooms()[pane])
+  applyPanes()
+  if (save) writePaneWidth(paneStore, pane, chosenWidths[pane])
+}
+
+for (const [pane, { divider }] of Object.entries(paneControls)) {
+  const target = pane === "sidebar" ? byId("run-sidebar") : byId("review-panel")
+  const widthAt = (event) => {
+    const box = target.getBoundingClientRect()
+    return pane === "sidebar" ? event.clientX - box.left : box.right - event.clientX
+  }
+  divider.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    divider.setPointerCapture(event.pointerId)
+    divider.focus({ preventScroll: true })
+    workspace.dataset.resizing = pane
+  })
+  divider.addEventListener("pointermove", (event) => {
+    if (divider.hasPointerCapture(event.pointerId)) choosePaneWidth(pane, widthAt(event), { save: false })
+  })
+  divider.addEventListener("lostpointercapture", () => {
+    if (workspace.dataset.resizing !== pane) return
+    delete workspace.dataset.resizing
+    writePaneWidth(paneStore, pane, chosenWidths[pane])
+  })
+  divider.addEventListener("dblclick", () => {
+    choosePaneWidth(pane, undefined)
+    announce(`${paneLabels[pane]} width reset`)
+  })
+  divider.addEventListener("keydown", (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return
+    const next = paneKeyWidth(pane, shownWidths[pane], event.key, {
+      shift: event.shiftKey,
+      room: paneRooms()[pane],
+    })
+    if (next === undefined) return
+    event.preventDefault()
+    choosePaneWidth(pane, next)
+  })
+}
+new globalThis.ResizeObserver(() => applyPanes()).observe(workspace)
+wideScreen.addEventListener("change", applyPanes)
+narrowScreen.addEventListener("change", applyPanes)
+
 function setRail(open) {
   const sidebar = byId("run-sidebar")
   const hadFocus = sidebar.contains(document.activeElement)
   workspace.dataset.rail = open ? "open" : "closed"
+  applyPanes()
   runToggle.setAttribute("aria-expanded", String(open))
   runToggle.setAttribute("aria-label", open ? "Hide workspace history" : "Show workspace history")
   // A closed rail is not rendered, so focus inside it would fall back to the
@@ -2998,6 +3166,7 @@ function setReviewVisible(visible) {
   byId("review-divider").hidden = !visible
   byId("pane-switch").hidden = !visible
   if (!visible) focusPane("task")
+  applyPanes()
 }
 
 function syncRail() {
@@ -3123,6 +3292,7 @@ function setReviewPanel({
   widen.setAttribute("aria-pressed", String(wide && !hidden))
   widen.setAttribute("aria-label", wide && !hidden ? "Restore task pane" : "Widen review panel")
   widen.title = widen.getAttribute("aria-label")
+  applyPanes()
 }
 
 byId("review-toggle").addEventListener("click", () => {
@@ -3209,45 +3379,6 @@ globalThis.addEventListener("resize", () => {
   syncTitleToggle()
 })
 syncRail()
-
-const divider = byId("review-divider")
-const reviewPanel = byId("review-panel")
-
-function resizeReview(width) {
-  const bounds = workspace.getBoundingClientRect()
-  const maximum = Math.min(720, Math.floor(bounds.width * 0.48))
-  const next = Math.min(maximum, Math.max(330, Math.round(width)))
-  workspace.style.setProperty("--review-width", `${next}px`)
-}
-
-new globalThis.ResizeObserver(([entry]) => {
-  if (entry.contentRect.width < 330) return
-  divider.setAttribute("aria-valuemax", String(Math.min(720, Math.floor(workspace.clientWidth * 0.48))))
-  divider.setAttribute("aria-valuenow", String(Math.round(entry.contentRect.width)))
-}).observe(reviewPanel)
-
-divider.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0) return
-  event.preventDefault()
-  divider.setPointerCapture(event.pointerId)
-  workspace.dataset.resizing = "true"
-})
-divider.addEventListener("pointermove", (event) => {
-  if (divider.hasPointerCapture(event.pointerId)) {
-    resizeReview(workspace.getBoundingClientRect().right - event.clientX)
-  }
-})
-divider.addEventListener("lostpointercapture", () => {
-  delete workspace.dataset.resizing
-})
-divider.addEventListener("keydown", (event) => {
-  const delta = { ArrowLeft: 24, ArrowRight: -24 }[event.key]
-  if (event.key === "Home") resizeReview(330)
-  else if (event.key === "End") resizeReview(720)
-  else if (delta) resizeReview(reviewPanel.getBoundingClientRect().width + delta)
-  else return
-  event.preventDefault()
-})
 
 /* ---------- Theme ---------- */
 

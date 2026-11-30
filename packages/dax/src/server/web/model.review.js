@@ -24,6 +24,8 @@ export const statusLabels = {
   compiled: "Compiled",
   skipped: "Skipped",
   expired: "Expired",
+  timed_out: "Timed out",
+  error: "Error",
 }
 
 export const activeStatuses = new Set(["created", "compiled", "queued", "running"])
@@ -373,7 +375,7 @@ export function checkSummary(verification) {
       ? `${failed} of ${total} ${total === 1 ? "check" : "checks"} failed`
       : passed === total
         ? `${total === 1 ? "Check" : `All ${total} checks`} passed`
-        : `${passed} of ${total} checks passed`
+        : `${passed} of ${total} ${total === 1 ? "check" : "checks"} passed`
   }
   return {
     passed,
@@ -685,4 +687,132 @@ export function rankCommands(query, commands) {
     scored.push({ command, score, index })
   }
   return scored.sort((a, b) => a.score - b.score || a.index - b.index).map(({ command }) => command)
+}
+
+/* ---------- Pane sizing ---------- */
+
+/**
+ * Resizable panes. Widths are CSS pixels. `step` is one arrow-key press;
+ * Shift multiplies it. The main column always keeps `mainMinimum`.
+ */
+export const paneSizes = {
+  sidebar: { min: 220, max: 420, initial: 272, step: 16 },
+  review: { min: 330, max: 720, initial: 420, step: 24 },
+}
+export const mainMinimum = 420
+export const paneStorageKey = "dax-workspace-panes"
+
+/** @typedef {"sidebar" | "review"} Pane */
+/** @typedef {Pick<Storage, "getItem" | "setItem" | "removeItem">} PaneStore */
+
+/**
+ * A pane's width before anyone resizes it. The review panel scales with the
+ * window, as it did before panes were resizable.
+ */
+/**
+ * @param {Pane} pane
+ * @param {number} [viewport]
+ */
+export function paneDefault(pane, viewport) {
+  if (pane === "review" && Number.isFinite(viewport)) return Math.min(640, Math.max(380, Math.round(viewport * 0.36)))
+  return paneSizes[pane].initial
+}
+
+/**
+ * The widest a pane may be when it shares `room` pixels with the main column.
+ * @param {Pane} pane
+ * @param {number} [room]
+ */
+export function paneMaximum(pane, room) {
+  const { min, max } = paneSizes[pane]
+  if (!Number.isFinite(room)) return max
+  return Math.max(min, Math.min(max, Math.floor(room - mainMinimum)))
+}
+
+/**
+ * A width held between the pane's minimum and the room left beside the main column.
+ * @param {Pane} pane
+ * @param {number | undefined} width
+ * @param {number} [room]
+ */
+export function clampPane(pane, width, room) {
+  const { min, initial } = paneSizes[pane]
+  const value = Number.isFinite(width) ? Math.round(width) : initial
+  return Math.min(paneMaximum(pane, room), Math.max(min, value))
+}
+
+/**
+ * The width after a key press on a pane's separator, or undefined when the key
+ * does not resize. The sidebar grows to the right and the review panel to the
+ * left, so each arrow moves the separator the way it points.
+ * @param {Pane} pane
+ * @param {number} width
+ * @param {string} key
+ * @param {{ shift?: boolean, room?: number }} [options]
+ * @returns {number | undefined}
+ */
+export function paneKeyWidth(pane, width, key, { shift = false, room } = {}) {
+  const { min, step } = paneSizes[pane]
+  const amount = step * (shift ? 4 : 1)
+  const grow = pane === "sidebar" ? "ArrowRight" : "ArrowLeft"
+  const shrink = pane === "sidebar" ? "ArrowLeft" : "ArrowRight"
+  if (key === "Home") return min
+  if (key === "End") return paneMaximum(pane, room)
+  if (key === grow) return clampPane(pane, width + amount, room)
+  if (key === shrink) return clampPane(pane, width - amount, room)
+  return undefined
+}
+
+/**
+ * Local storage when the browser allows it; undefined when reading it throws.
+ * @param {{ localStorage?: PaneStore }} [scope]
+ * @returns {PaneStore | undefined}
+ */
+export function paneStorage(scope = globalThis) {
+  try {
+    return scope.localStorage ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Saved pane widths. Anything unreadable or out of range is ignored.
+ * @param {PaneStore | undefined} storage
+ * @returns {Partial<Record<Pane, number>>}
+ */
+export function readPaneWidths(storage) {
+  try {
+    const parsed = JSON.parse(storage?.getItem(paneStorageKey) ?? "{}")
+    const widths = {}
+    for (const [pane, { min, max }] of Object.entries(paneSizes)) {
+      const value = parsed?.[pane]
+      if (typeof value === "number" && Number.isFinite(value)) widths[pane] = Math.min(max, Math.max(min, Math.round(value)))
+    }
+    return widths
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * Saves one pane's width, or forgets it when `width` is undefined. Returns
+ * false when storage is missing or refuses the write; the width still applies
+ * to the open page.
+ * @param {PaneStore | undefined} storage
+ * @param {Pane} pane
+ * @param {number | undefined} width
+ */
+export function writePaneWidth(storage, pane, width) {
+  if (!storage || !(pane in paneSizes)) return false
+  try {
+    const widths = readPaneWidths(storage)
+    if (width === undefined) delete widths[pane]
+    else widths[pane] = clampPane(pane, width)
+    if (Object.keys(widths).length) storage.setItem(paneStorageKey, JSON.stringify(widths))
+    else storage.removeItem(paneStorageKey)
+    return true
+  } catch {
+    return false
+  }
 }

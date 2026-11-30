@@ -24,6 +24,7 @@
   --on-accent: #ffffff;
   --accent-soft: rgb(113 130 242 / 0.18);
   --accent-text: #a9b6ff;
+  --focus: #8c9cff;
   --good: #8fcaa3;
   --good-soft: rgb(143 202 163 / 0.12);
   --bad: #f09e94;
@@ -74,6 +75,7 @@
   --on-accent: #ffffff;
   --accent-soft: rgb(65 79 196 / 0.1);
   --accent-text: #3846b0;
+  --focus: #3846b0;
   --good: #2c6847;
   --good-soft: #e3efe7;
   --bad: #a1372b;
@@ -124,7 +126,7 @@ kbd {
   font-family: var(--mono);
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 ::selection {
@@ -305,7 +307,7 @@ select {
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: -1px;
   border-color: transparent;
 }
@@ -521,6 +523,7 @@ select:focus-visible {
 
 /* ---------- Sidebar ---------- */
 .sidebar {
+  position: relative;
   grid-column: 2;
   grid-row: 1;
   display: flex;
@@ -1439,8 +1442,11 @@ select:focus-visible {
   display: none;
 }
 .empty-state {
-  padding: 28px 8px;
+  padding: 24px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-lg);
   color: var(--text-2);
+  font-size: 13.5px;
   text-align: center;
 }
 .view-summary {
@@ -1693,6 +1699,9 @@ button.file-row:hover {
   overflow-wrap: anywhere;
 }
 .check-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   padding-top: 1px;
   color: var(--text-3);
   font-size: 12.5px;
@@ -1963,35 +1972,76 @@ button.file-row:hover {
   overflow-wrap: anywhere;
 }
 
-/* ---------- Divider ---------- */
-#review-divider {
+/* ---------- Pane dividers ---------- */
+/* An 8px hit area over the pane edge. The visible line appears on hover, while
+   dragging, and as the focus ring when the divider has keyboard focus. */
+.pane-divider {
   display: none;
   position: absolute;
-  z-index: 2;
-  inset: 0 auto 0 -4px;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
   width: 8px;
   cursor: col-resize;
   touch-action: none;
 }
-#review-divider::after {
+#review-divider {
+  left: -4px;
+}
+#sidebar-divider {
+  right: -4px;
+}
+.pane-divider::after {
   content: "";
   position: absolute;
   inset: 0 3px;
-  transition: background 120ms;
+  border-radius: 2px;
+  transition: background-color 150ms ease-out;
 }
-#review-divider:hover::after,
-#review-divider:focus-visible::after,
-.workspace[data-resizing] #review-divider::after {
+.pane-divider::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--focus);
+  opacity: 0;
+  transform: translate(-50%, -50%) scaleY(0.6);
+  transition:
+    opacity 150ms ease-out,
+    transform 150ms ease-out;
+}
+.pane-divider:hover::after,
+.workspace[data-resizing="sidebar"] #sidebar-divider::after,
+.workspace[data-resizing="review"] #review-divider::after {
   background: var(--accent);
 }
-#review-divider:focus-visible {
+.pane-divider:focus-visible {
   outline: none;
+}
+.pane-divider:focus-visible::after {
+  background: var(--focus);
+}
+.pane-divider:focus-visible::before {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+}
+.workspace[data-resizing] * {
+  transition: none !important;
 }
 
 /* ---------- Responsive ---------- */
+@media (min-width: 760px) {
+  #sidebar-divider {
+    display: block;
+  }
+}
 @media (min-width: 1120px) {
   .workspace[data-review="visible"] .panes {
-    grid-template-columns: minmax(0, 1fr) min(48vw, var(--review-width, clamp(380px, 36vw, 640px)));
+    grid-template-columns: minmax(0, 1fr) var(--review-width, clamp(380px, 36vw, 640px));
   }
   .workspace[data-review="visible"][data-review-hidden] .panes {
     grid-template-columns: minmax(0, 1fr);
@@ -2040,12 +2090,15 @@ button.file-row:hover {
     gap: 8px;
     width: auto;
     height: 32px;
-    margin: 0 4px 0 0;
+    margin: 0 2px 0 0;
     padding: 0 8px;
-    order: 1;
+  }
+  /* Brand first, then the history toggle: the same order as the page source. */
+  .brand {
+    order: 0;
   }
   #runs-toggle {
-    order: 0;
+    order: 1;
   }
   .rail .rail-nav,
   #rail-search {
@@ -2062,11 +2115,12 @@ button.file-row:hover {
   .rail-spacer {
     order: 3;
   }
+  /* In the top bar the pane switch sits in line after the palette button, so
+     it can never cover it, and the tab order matches what is on screen. */
   .segmented {
-    position: absolute;
-    top: calc(var(--topbar) / 2);
-    left: 50%;
-    transform: translate(-50%, -50%);
+    order: 2;
+    flex: none;
+    margin-left: 6px;
   }
   #refresh,
   #workspace-menu-button {
@@ -2191,6 +2245,7 @@ button.file-row:hover {
   }
 }
 
+
 /* ---------- Rail sections ---------- */
 .rail-nav {
   display: flex;
@@ -2247,40 +2302,50 @@ button.file-row:hover {
 }
 
 /* ---------- Loading placeholders ---------- */
+/* Shaped like the content that replaces them, so nothing jumps on arrival. */
 .skeleton-list,
-.skeleton-thread {
+.skeleton-thread,
+.skeleton-cards {
   display: grid;
   gap: 10px;
 }
 .skeleton-list {
   padding: 16px 10px;
 }
-.skeleton-list span,
-.skeleton-thread span {
+:is(.skeleton-list, .skeleton-thread, .skeleton-cards) > span:not(.visually-hidden) {
   height: 14px;
   border-radius: 7px;
   background: linear-gradient(90deg, var(--hover) 0%, var(--selected) 50%, var(--hover) 100%);
   background-size: 200% 100%;
   animation: shimmer 1.4s ease-in-out infinite;
 }
-.skeleton-list span:nth-child(2n) {
+.skeleton-list > span:not(.visually-hidden):nth-of-type(2n) {
   width: 72%;
+}
+.skeleton-cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+  padding: 4px 0;
+}
+.skeleton-cards > span:not(.visually-hidden) {
+  height: 112px;
+  border-radius: var(--radius-lg);
 }
 .skeleton-thread {
   max-width: 560px;
   margin: 0 auto;
   text-align: left;
 }
-.skeleton-thread span {
+.skeleton-thread > span {
   height: 18px;
 }
-.skeleton-thread span:first-child {
+.skeleton-thread > span:first-child {
   width: 60%;
   justify-self: end;
   height: 44px;
   border-radius: 18px;
 }
-.skeleton-thread span:last-child {
+.skeleton-thread > span:last-child {
   height: 96px;
   border-radius: var(--radius-lg);
 }
@@ -2939,10 +3004,110 @@ button.tray-chip[aria-expanded="true"] {
     opacity: 0.35;
   }
 }
+/* ---------- Motion ---------- */
+/* Short, quiet movement: 150ms for hover and press, 200ms for things that
+   appear, 250ms for progress. Only opacity, transform and colour move, so
+   nothing reflows. The reduced-motion block below turns all of it off. */
+:root {
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --motion-fast: 150ms;
+  --motion: 200ms;
+  --motion-slow: 250ms;
+}
+.icon-button,
+.button,
+.text-button,
+.segmented button,
+.tabs button,
+.tool-button,
+.nav-row,
+.run-link,
+.tray-chip,
+.filters button,
+.file-row,
+.meta-button,
+.gov-link,
+.home-card,
+.workspace-menu-row,
+.composer-modes a,
+.send {
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+@keyframes enter-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes enter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes enter-side {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+@keyframes enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+}
+@keyframes enter-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+/* Each of these runs once, when the element goes from hidden to shown. */
+#review:not([hidden]),
+#starter:not([hidden]),
+#project-page:not([hidden]),
+#chat-thread:not([hidden]) {
+  animation: enter-rise var(--motion) var(--ease-out);
+}
+.review-panel:not([hidden]) {
+  animation: enter-side var(--motion) var(--ease-out);
+}
+.view:not([hidden]) {
+  animation: enter-fade var(--motion-fast) var(--ease-out);
+}
+.popover:not([hidden]),
+.workspace-menu:popover-open,
+.palette[open],
+.sheet[open] {
+  animation: enter-pop var(--motion-fast) var(--ease-out);
+}
+.palette[open]::backdrop,
+.sheet[open]::backdrop {
+  animation: enter-fade var(--motion) var(--ease-out);
+}
+@media (max-width: 759px) {
+  .workspace[data-rail="open"] .sidebar {
+    animation: enter-left var(--motion) var(--ease-out);
+  }
+  .workspace[data-rail="open"] .rail-scrim {
+    animation: enter-fade var(--motion) var(--ease-out);
+  }
+  .workspace[data-focus="review"] .review-panel,
+  .workspace[data-focus="task"] .conversation {
+    animation: enter-fade var(--motion-fast) var(--ease-out);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  ::backdrop {
     animation: none !important;
     transition: none !important;
   }
@@ -3562,7 +3727,13 @@ button.tray-chip[aria-expanded="true"] {
   min-width: 0;
   color: var(--text-3);
   font-size: 12px;
-  overflow-wrap: anywhere;
+}
+/* A narrow main column shortens a phase name rather than splitting the word;
+   the full state is still read out from the hidden text beside it. */
+.gov-phase-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .gov-phase-mark {
   height: 4px;
@@ -3928,4 +4099,166 @@ button.tray-chip[aria-expanded="true"] {
 }
 .gov-risk {
   white-space: nowrap;
+}
+
+/* ---------- At a glance: safeguards, trust, approvals, checks ---------- */
+/* Colour carries meaning only alongside words or an icon: green for passed,
+   amber for something to check, red for failed or critical. */
+.pill[data-tone="warn"] {
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+}
+.check[data-tone="warn"] .check-mark {
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+}
+.check[data-tone="bad"] {
+  box-shadow: inset 3px 0 0 var(--bad);
+}
+.check[data-tone="warn"] {
+  box-shadow: inset 3px 0 0 var(--gov-warn);
+}
+.tabs .count[data-tone="warn"] {
+  color: var(--gov-warn);
+}
+.tabs .count[data-tone="good"] {
+  color: var(--good);
+}
+.approval-risk {
+  display: flex;
+}
+.approval-card[data-risk="high"] {
+  box-shadow:
+    inset 3px 0 0 var(--gov-warn),
+    inset 0 0 0 1px color-mix(in srgb, var(--gov-warn) 35%, transparent);
+}
+.approval-card[data-risk="critical"] {
+  box-shadow:
+    inset 3px 0 0 var(--bad),
+    inset 0 0 0 1px color-mix(in srgb, var(--bad) 40%, transparent);
+}
+.gov-risk[data-risk="medium"] {
+  background: var(--selected);
+  color: var(--text);
+}
+.gov-safeguards-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 2px 8px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.gov-safeguards-count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--gov-warn-soft);
+  color: var(--gov-warn);
+  font-weight: 500;
+}
+/* Safeguards wrap as whole cards: short values share a row, and a card never
+   gets so narrow that a word breaks. */
+.gov-safeguard-list {
+  display: flex;
+  flex-wrap: wrap;
+}
+.gov-safeguard-list > .gov-safeguard {
+  flex: 1 1 140px;
+}
+.gov-safeguard-list > .gov-safeguard:has(.gov-safeguard-command),
+.gov-safeguard-list > .gov-safeguard:has(.gov-safeguard-names) {
+  flex-basis: 100%;
+}
+:root[data-theme="light"] .command {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+@media (forced-colors: active) {
+  .check[data-tone="bad"],
+  .check[data-tone="warn"],
+  .approval-card[data-risk] {
+    border: 1px solid CanvasText;
+  }
+}
+
+/* ---------- Touch targets ---------- */
+/* Phones and touch screens: every control is at least 44 by 44 pixels. */
+@media (max-width: 759px), (pointer: coarse) {
+  :root {
+    --topbar: 56px;
+  }
+  .icon-button,
+  .send {
+    width: 44px;
+    height: 44px;
+  }
+  .brand {
+    min-width: 44px;
+    height: 44px;
+  }
+  .button {
+    height: 44px;
+  }
+  .segmented button {
+    height: 44px;
+    padding: 0 11px;
+  }
+  .tabs button,
+  .tool-button,
+  .file-row,
+  .nav-row,
+  .run-link,
+  .tray-chip,
+  .filters button,
+  .workspace-menu-row,
+  .composer-modes a,
+  .composer-skills,
+  .worker-pick select,
+  .text-button,
+  .gov-link,
+  .meta-button,
+  .palette-list [role="option"] {
+    min-height: 44px;
+  }
+  .meta-button,
+  .gov-link {
+    min-width: 44px;
+  }
+  .gov-link,
+  .text-button {
+    display: inline-flex;
+    align-items: center;
+  }
+  .worked > summary,
+  .event-log summary,
+  .patch-file summary,
+  .check summary,
+  .run-safeguards summary,
+  .extension-disclosure summary,
+  .gov-preflight > summary {
+    min-height: 44px;
+  }
+}
+@media (max-width: 759px) {
+  /* Four review tabs and the download button share one line on a phone. */
+  .review-bar .tabs {
+    gap: 0;
+  }
+  .review-bar:has([data-view="inspector"]) .tabs button {
+    padding: 0 7px;
+  }
+  /* With the pane switch in the top bar there is room for the mark only. */
+  .workspace:has(#pane-switch:not([hidden])) .brand-name {
+    display: none;
+  }
+  .rail {
+    padding: 0 4px;
+  }
+}
+@media (max-width: 380px) {
+  /* Refresh stays in the command palette when the bar is this narrow. */
+  .workspace:has(#pane-switch:not([hidden])) #refresh {
+    display: none;
+  }
 }

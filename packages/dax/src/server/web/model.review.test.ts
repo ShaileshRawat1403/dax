@@ -441,3 +441,97 @@ test("rankCommands prefers label prefixes and matches keywords", () => {
   ])
   expect(model.rankCommands("", commands)).toHaveLength(4)
 })
+
+function memoryStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial))
+  return {
+    items,
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+  }
+}
+
+test("pane widths stay between the pane minimum and the room beside the main column", () => {
+  expect(model.clampPane("sidebar", 100, 1400)).toBe(220)
+  expect(model.clampPane("sidebar", 300.4, 1400)).toBe(300)
+  expect(model.clampPane("sidebar", 900, 1400)).toBe(420)
+  expect(model.clampPane("review", 900, 1000)).toBe(1000 - model.mainMinimum)
+  // A cramped window never pushes a pane below its minimum.
+  expect(model.clampPane("review", 900, 500)).toBe(330)
+  expect(model.clampPane("review", Number.NaN, 2000)).toBe(420)
+  expect(model.paneMaximum("review", Number.POSITIVE_INFINITY)).toBe(720)
+})
+
+test("an unresized review panel scales with the window; the sidebar starts at its usual width", () => {
+  expect(model.paneDefault("review", 1440)).toBe(518)
+  expect(model.paneDefault("review", 900)).toBe(380)
+  expect(model.paneDefault("review", 3000)).toBe(640)
+  expect(model.paneDefault("review", Number.NaN)).toBe(420)
+  expect(model.paneDefault("sidebar", 1440)).toBe(272)
+})
+
+test("arrow keys move each separator the way the arrow points", () => {
+  expect(model.paneKeyWidth("sidebar", 272, "ArrowRight", { room: 1400 })).toBe(288)
+  expect(model.paneKeyWidth("sidebar", 272, "ArrowLeft", { room: 1400 })).toBe(256)
+  expect(model.paneKeyWidth("sidebar", 272, "ArrowRight", { shift: true, room: 1400 })).toBe(336)
+  expect(model.paneKeyWidth("review", 420, "ArrowLeft", { room: 1400 })).toBe(444)
+  expect(model.paneKeyWidth("review", 420, "ArrowRight", { room: 1400 })).toBe(396)
+  expect(model.paneKeyWidth("review", 420, "Home", { room: 1400 })).toBe(330)
+  expect(model.paneKeyWidth("review", 420, "End", { room: 1000 })).toBe(580)
+  expect(model.paneKeyWidth("review", 340, "ArrowRight", { shift: true, room: 1400 })).toBe(330)
+  expect(model.paneKeyWidth("review", 420, "Enter", { room: 1400 })).toBeUndefined()
+})
+
+test("pane widths are remembered per browser and survive bad or missing storage", () => {
+  const storage = memoryStorage()
+  expect(model.readPaneWidths(storage)).toEqual({})
+  expect(model.writePaneWidth(storage, "sidebar", 301.6)).toBe(true)
+  expect(model.writePaneWidth(storage, "review", 5000)).toBe(true)
+  expect(model.readPaneWidths(storage)).toEqual({ sidebar: 302, review: 720 })
+  expect(model.writePaneWidth(storage, "sidebar", undefined)).toBe(true)
+  expect(model.readPaneWidths(storage)).toEqual({ review: 720 })
+  expect(model.writePaneWidth(storage, "review", undefined)).toBe(true)
+  expect(storage.items.has(model.paneStorageKey)).toBe(false)
+  expect(model.writePaneWidth(storage, "unknown" as never, 300)).toBe(false)
+
+  expect(model.readPaneWidths(memoryStorage({ [model.paneStorageKey]: "{not json" }))).toEqual({})
+  expect(
+    model.readPaneWidths(memoryStorage({ [model.paneStorageKey]: JSON.stringify({ sidebar: "wide", review: 10 }) })),
+  ).toEqual({ review: 330 })
+  expect(model.readPaneWidths(undefined)).toEqual({})
+
+  const refusing = {
+    getItem: () => {
+      throw new Error("SecurityError")
+    },
+    setItem: () => {
+      throw new Error("QuotaExceededError")
+    },
+    removeItem: () => undefined,
+  }
+  expect(model.readPaneWidths(refusing)).toEqual({})
+  expect(model.writePaneWidth(refusing, "sidebar", 300)).toBe(false)
+  expect(model.writePaneWidth(undefined, "sidebar", 300)).toBe(false)
+
+  const blocked = Object.defineProperty({}, "localStorage", {
+    get() {
+      throw new Error("SecurityError")
+    },
+  })
+  expect(model.paneStorage(blocked)).toBeUndefined()
+  const fine = memoryStorage()
+  expect(model.paneStorage({ localStorage: fine })).toBe(fine)
+})
+
+test("check outcomes read plainly, with one check named in the singular", () => {
+  expect(model.statusLabel("timed_out")).toBe("Timed out")
+  expect(model.statusLabel("error")).toBe("Error")
+  expect(model.statusLabel("some_new_state")).toBe("some new state")
+  expect(model.checkSummary({ checks: [{ status: "timed_out" }], checksOmittedCount: 0 }).text).toBe(
+    "0 of 1 check passed",
+  )
+  expect(model.checkSummary({ checks: [{ status: "passed" }, { status: "skipped" }], checksOmittedCount: 0 }).text).toBe(
+    "1 of 2 checks passed",
+  )
+})

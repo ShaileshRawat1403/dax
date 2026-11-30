@@ -306,7 +306,9 @@
           <section class="sidebar-conversations" aria-labelledby="conversations-label">
             <h2 id="conversations-label" class="history-label">Conversations</h2>
             <p id="chat-list-status" class="history-status" role="status">Loading conversations…</p>
-            <nav id="chat-list" aria-label="Conversations"></nav>
+            <nav id="chat-list" aria-label="Conversations">
+              <div class="skeleton-list" aria-hidden="true"><span></span><span></span></div>
+            </nav>
           </section>
           <h2 class="history-label">Governed worker runs</h2>
           <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
@@ -314,6 +316,19 @@
             <div class="skeleton-list" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
           </nav>
         </div>
+        <div
+          id="sidebar-divider"
+          class="pane-divider"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize sidebar"
+          aria-controls="run-sidebar"
+          aria-orientation="vertical"
+          aria-valuemin="220"
+          aria-valuemax="420"
+          aria-valuenow="272"
+          title="Drag to resize. Double-click to reset."
+        ></div>
       </aside>
       <div id="rail-scrim" class="rail-scrim" aria-hidden="true"></div>
 
@@ -560,13 +575,16 @@
         <section id="review-panel" class="review-panel" aria-labelledby="review-title" hidden>
           <div
             id="review-divider"
+            class="pane-divider"
             role="separator"
             tabindex="0"
             aria-label="Resize review panel"
+            aria-controls="review-panel"
             aria-orientation="vertical"
             aria-valuemin="330"
-            aria-valuemax="620"
+            aria-valuemax="720"
             aria-valuenow="420"
+            title="Drag to resize. Double-click to reset."
             hidden
           ></div>
           <div class="review-bar">
