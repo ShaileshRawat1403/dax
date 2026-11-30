@@ -189,15 +189,17 @@ export namespace Config {
     }
     const snapshotExecutable = () => ({
       plugins: [...(result.plugin ?? [])],
-      mcp: Object.keys(result.mcp ?? {}),
+      // Definitions, not only names: a project that changes a server the
+      // operator already configured has changed what will run.
+      mcp: new Map(Object.entries(result.mcp ?? {}).map(([name, entry]) => [name, ProjectTrust.mcpFingerprint(entry)])),
     })
     const recordExecutable = (snapshot: ReturnType<typeof snapshotExecutable>) => {
       const previousPlugins = new Set(snapshot.plugins)
       for (const entry of result.plugin ?? []) if (!previousPlugins.has(entry)) executable.plugins.push(entry)
-      const previousMcp = new Set(snapshot.mcp)
       for (const [name, entry] of Object.entries(result.mcp ?? {})) {
-        if (previousMcp.has(name)) continue
-        if (entry && "type" in entry && entry.type === "local") executable.mcp.push(name)
+        if (!(entry && "type" in entry && entry.type === "local")) continue
+        if (snapshot.mcp.get(name) === ProjectTrust.mcpFingerprint(entry)) continue
+        if (!executable.mcp.includes(name)) executable.mcp.push(name)
       }
     }
 
@@ -341,6 +343,11 @@ export namespace Config {
         result = mergeConfigConcatArrays(result, await loadFile(path.join(managedConfigDir, file)))
       }
     }
+
+    // Bind each project MCP server to its final, merged definition.
+    executable.mcpDefinitions = executable.mcp.map(
+      (name) => `${name}#sha256:${ProjectTrust.mcpFingerprint(result.mcp?.[name])}`,
+    )
 
     // Withhold executable configuration contributed by this repository until
     // the operator has trusted this exact set. Global, managed and user config

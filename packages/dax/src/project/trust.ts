@@ -28,8 +28,14 @@ const log = Log.create({ service: "project-trust" })
 export type Executable = {
   /** Plugin specifiers - `file://` URLs and npm packages - from project config. */
   plugins: string[]
-  /** Names of local (process-spawning) MCP servers declared by project config. */
+  /** Names of local (process-spawning) MCP servers declared or changed by project config. */
   mcp: string[]
+  /**
+   * The same servers bound to their definitions, `name#sha256:<digest>`: see
+   * `mcpFingerprint`. Trust covers the definition, not only the name, so a
+   * changed command, argument, URL, environment name or header name asks again.
+   */
+  mcpDefinitions?: string[]
   /** Directories whose dependencies would be installed with `bun install`. */
   install: string[]
   /**
@@ -331,8 +337,47 @@ export function root(worktree: string, directory: string): string {
   return resolved === path.parse(resolved).root ? path.resolve(directory) : resolved
 }
 
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical((value as Record<string, unknown>)[key])]),
+    )
+  return value
+}
+
+/**
+ * Digest of an MCP server definition as the operator reviews it: type,
+ * command with every argument, URL, enabled and timeout, and the NAMES of its
+ * environment variables, headers and OAuth fields. Values of environment
+ * variables, headers and OAuth secrets never enter it, so a secret is never
+ * hashed into a trust record; changing one of those values alone does not ask
+ * again.
+ */
+export function mcpFingerprint(entry: unknown): string {
+  const definition = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>
+  const names = (value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value) ? Object.keys(value).sort() : undefined
+  const { environment, headers, oauth, ...rest } = definition
+  const shape = {
+    ...rest,
+    ...(environment !== undefined ? { environment: names(environment) } : {}),
+    ...(headers !== undefined ? { headers: names(headers) } : {}),
+    ...(oauth !== undefined ? { oauth: oauth === false ? false : names(oauth) } : {}),
+  }
+  return createHash("sha256")
+    .update(JSON.stringify(canonical(shape)))
+    .digest("hex")
+}
+
 /**
  * Stable digest of what the operator is being asked to trust.
+ *
+ * MCP servers enter by definition (`mcpDefinitions`) as well as by name, so a
+ * record written when the digest covered only names never matches a set with
+ * local MCP servers: such a worktree is asked once more.
  *
  * Compatibility with records written before file content was covered: when a
  * worktree has no project tool files and no local project plugin files, the
@@ -349,6 +394,7 @@ export function digest(value: Executable): string {
     install: [...value.install].sort(),
     ...(value.tools.length > 0 ? { tools: [...value.tools].sort() } : {}),
     ...(value.pluginFiles.length > 0 ? { pluginFiles: [...value.pluginFiles].sort() } : {}),
+    ...(value.mcpDefinitions?.length ? { mcpDefinitions: [...value.mcpDefinitions].sort() } : {}),
   })
   return createHash("sha256").update(canonical).digest("hex")
 }

@@ -247,7 +247,7 @@ describe("content binding for project plugin files", () => {
     })
   })
 
-  test("a record with no local plugin files keeps its earlier digest and stays valid", async () => {
+  test("a record with no local plugin files keeps its earlier digest form and stays valid", async () => {
     // A package plugin and a local MCP server are identified as before.
     const earlier = { plugins: ["some-pkg@1.2.3"], mcp: ["local"], install: ["/repo/.dax"] }
     expect(ProjectTrust.digest({ ...earlier, tools: [], pluginFiles: [] })).toBe(
@@ -262,12 +262,14 @@ describe("content binding for project plugin files", () => {
       await Config.get()
       const withheld = ProjectTrust.getWithheld()
       expect(withheld).toMatchObject({ mcp: ["local"], pluginFiles: [], tools: [] })
+      // The names-only digest form is kept for sets without MCP servers. A
+      // local server now also enters by definition, so its record is new.
+      const namesOnly = createHash("sha256")
+        .update(JSON.stringify({ plugins: [], mcp: ["local"], install: withheld.install }))
+        .digest("hex")
       const record = await ProjectTrust.trust(root, withheld)
-      expect(record.digest).toBe(
-        createHash("sha256")
-          .update(JSON.stringify({ plugins: [], mcp: ["local"], install: withheld.install }))
-          .digest("hex"),
-      )
+      expect(record.digest).not.toBe(namesOnly)
+      expect(record.digest).toBe(ProjectTrust.digest(withheld))
     })
     await session(async () => {
       expect(Object.keys((await Config.get()).mcp ?? {})).toEqual(["local"])
