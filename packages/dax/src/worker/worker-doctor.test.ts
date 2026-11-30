@@ -13,6 +13,7 @@ const sandboxOk: WorkerSandboxCheck = {
 
 const sandboxMissing: WorkerSandboxCheck = {
   available: false,
+  cause: "provider_missing",
   reason: "no sandbox provider",
   remedy: "install one",
 }

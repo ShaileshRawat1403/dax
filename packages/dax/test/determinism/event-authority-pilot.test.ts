@@ -93,7 +93,11 @@ describe("event-authority pilot: draft_and_approve", () => {
           return { exitCode: 0, stdout: "done", stderr: "" }
         },
         async computeDiff() {
-          return { content: "diff --git a/src/math.ts b/src/math.ts\n+export const isEven = () => true", changedPaths: ["src/math.ts"] }
+          return {
+            content: "diff --git a/src/math.ts b/src/math.ts\n+export const isEven = () => true",
+            changedPaths: ["src/math.ts"],
+            snapshot: { baseCommit: "a".repeat(40), tree: "b".repeat(40) },
+          }
         },
         async runVerification(check) {
           const now = new Date().toISOString()

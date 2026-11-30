@@ -360,12 +360,20 @@ export const ApprovalsCommand = cmd({
   handler: async (args) => {
     await bootstrap(process.cwd(), async () => {
       const approvals = await Permission.list()
-      const canonicalApprovals = args.session ? await RunGateway.getApprovals(String(args.session)) : []
-      const rows = (canonicalApprovals.length > 0
-        ? canonicalApprovals.map(toRunApprovalRow)
-        : approvals.filter((item) => !args.session || item.sessionID === args.session).map(toApprovalRow)
-      )
-        .sort((a, b) => a.created_at - b.created_at)
+      const canonicalApprovals = args.session
+        ? await RunGateway.getApprovals(String(args.session))
+        : await RunGateway.listPendingWorkerApprovals()
+      const rows = canonicalApprovals.map(toRunApprovalRow)
+      if (!args.session || rows.length === 0) {
+        const canonicalKeys = new Set(rows.map((row) => JSON.stringify([row.session_id, row.id])))
+        rows.push(
+          ...approvals
+            .filter((item) => !args.session || item.sessionID === args.session)
+            .filter((item) => !canonicalKeys.has(JSON.stringify([item.sessionID, item.id])))
+            .map(toApprovalRow),
+        )
+      }
+      rows.sort((a, b) => a.created_at - b.created_at)
 
       if (args.format === "json") {
         console.log(JSON.stringify(rows, null, 2))

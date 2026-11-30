@@ -24,7 +24,8 @@ import {
 import type { WriteGovernanceStatus, WriteOutcome, WriteRiskBucket } from "@/governance"
 import { buildAuditSummary, type AuditPosture, type AuditSummary } from "./audit"
 import { renderTable } from "@/util/table"
-import { getProjectedRunState } from "@/state/events/run-event-store"
+import { getProjectedRunState, getRunAuthority, projectRunStateFromEvents } from "@/state/events/run-event-store"
+import type { RunState as ProjectedRunState } from "@/state/events/run-reducer"
 import { RunGateway } from "@/server/run-gateway"
 
 function pagerCmd(): string[] {
@@ -74,6 +75,12 @@ export type SessionHistoryRow = {
   outcome: SessionHistoryOutcome
   trust_posture: VerificationTrustPosture
   verification_result: VerificationResult
+  /**
+   * The run's machine status from its event-log projection (for example
+   * waiting_approval), present only for sessions that have a run journal.
+   * Stable for callers; wording is left to each surface.
+   */
+  run_status?: ProjectedRunState["status"]
 }
 
 export type SessionShowSummary = {
@@ -84,6 +91,8 @@ export type SessionShowSummary = {
   created: number
   updated: number
   outcome: SessionHistoryOutcome
+  /** As in SessionHistoryRow: the run's machine status when the session has a run journal. */
+  run_status?: ProjectedRunState["status"]
   lifecycle_state: SessionLifecycleState
   lifecycle_terminal: boolean
   lifecycle_requires_reconciliation: boolean
@@ -105,6 +114,8 @@ export type SessionShowSummary = {
     verification: "passed" | "failed" | "incomplete"
     receipt_count: number
     pending_approval_ids: string[]
+    /** The failure the run recorded, if it failed with one (same source as the run snapshot). */
+    failure?: { code: string; message?: string }
     draft?: {
       type: string
       content: string
@@ -231,29 +242,100 @@ export const SessionListCommand = cmd({
   },
 })
 
-export async function collectSessionHistoryRows(sessions: Session.Info[]) {
-  const rows = await Promise.all(
-    sessions.map(async (session) => {
-      const [timeline, verification] = await Promise.all([
-        collectSessionTimeline(session.id).catch(() => [] as SessionTimelineRow[]),
-        collectSessionVerification(session.id).catch(() => fallbackVerification(session.id)),
-      ])
+/** At most this many sessions are summarized at once by `session list`. */
+export const SESSION_LIST_CONCURRENCY = 8
 
-      return toSessionHistoryRow({
-        session,
-        timeline,
-        lifecycle: {
-          lifecycle_state: verification.lifecycle_state,
-          terminal: verification.lifecycle_terminal,
-          requires_reconciliation: verification.lifecycle_requires_reconciliation,
-          execution_started: true,
-        },
-        verification,
-      })
-    }),
-  )
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await fn(items[index])
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
+/**
+ * The run projection for a session, only when the session has a run journal
+ * (event-log authority). Sessions without one return null and keep the legacy
+ * path; their only extra read is the small authority marker.
+ */
+async function journalRunState(sessionID: string): Promise<ProjectedRunState | null> {
+  if ((await getRunAuthority(sessionID).catch(() => null)) !== "event-log") return null
+  return projectRunStateFromEvents(sessionID).catch(() => null)
+}
+
+export async function collectSessionHistoryRows(sessions: Session.Info[]) {
+  const rows = await mapWithConcurrency(sessions, SESSION_LIST_CONCURRENCY, async (session) => {
+    const runState = await journalRunState(session.id)
+    if (runState) {
+      // A session with a run journal: the same run projection `session show` uses.
+      const verification = await collectSessionVerification(session.id).catch(() => fallbackVerification(session.id))
+      return {
+        id: session.id,
+        title: session.title,
+        updated: session.time.updated,
+        created: session.time.created,
+        outcome: governedRunOutcome(session, runState.status),
+        trust_posture: verification.trust_posture,
+        verification_result: GOVERNED_VERIFICATION_RESULT[governedRunVerification(runState)],
+        run_status: runState.status,
+      } satisfies SessionHistoryRow
+    }
+
+    const [timeline, verification] = await Promise.all([
+      collectSessionTimeline(session.id).catch(() => [] as SessionTimelineRow[]),
+      collectSessionVerification(session.id).catch(() => fallbackVerification(session.id)),
+    ])
+
+    return toSessionHistoryRow({
+      session,
+      timeline,
+      lifecycle: {
+        lifecycle_state: verification.lifecycle_state,
+        terminal: verification.lifecycle_terminal,
+        requires_reconciliation: verification.lifecycle_requires_reconciliation,
+        execution_started: true,
+      },
+      verification,
+    })
+  })
 
   return rows.sort((a, b) => b.updated - a.updated)
+}
+
+/**
+ * One mapping from a run's machine status to the session outcome, shared by
+ * `session list` and `session show` for sessions with a run journal.
+ */
+export function governedRunOutcome(session: Pick<Session.Info, "time">, status: string): SessionHistoryOutcome {
+  return session.time.archived ? "archived" : runStatusOutcome(status)
+}
+
+/** The run-status part of governedRunOutcome, without the session's archived flag. */
+export function runStatusOutcome(status: string): SessionHistoryOutcome {
+  if (status === "completed") return "completed"
+  if (status === "failed" || status === "cancelled") return "failed"
+  if (status === "waiting_approval") return "blocked"
+  return "active"
+}
+
+/** The run's own verification record, as `session show` has always summarized it. */
+export function governedRunVerification(runState: Pick<ProjectedRunState, "governance">): "passed" | "failed" | "incomplete" {
+  return runState.governance.verification.required
+    ? runState.governance.verification.satisfied
+      ? "passed"
+      : "failed"
+    : "incomplete"
+}
+
+const GOVERNED_VERIFICATION_RESULT: Record<"passed" | "failed" | "incomplete", VerificationResult> = {
+  passed: "verification_passed",
+  failed: "verification_failed",
+  incomplete: "verification_incomplete",
 }
 
 export function formatSessionTable(rows: SessionHistoryRow[]): string {
@@ -511,6 +593,9 @@ export async function collectSessionShowSummary(sessionID: string): Promise<Sess
       getProjectedRunState(sessionID).catch(() => null),
       RunGateway.getSnapshot(sessionID).catch(() => undefined),
     ])
+    // Sessions with a run journal take outcome and verification from the run
+    // projection, exactly as `session list` does; others keep the legacy path.
+    const journaled = governedState !== null && (await getRunAuthority(sessionID).catch(() => null)) === "event-log"
 
     const artifacts = buildArtifactsForSession(session, messages, diffs)
     const lifecycle = deriveSessionLifecycleFromMessages({
@@ -535,12 +620,15 @@ export async function collectSessionShowSummary(sessionID: string): Promise<Sess
       directory: session.directory,
       created: session.time.created,
       updated: session.time.updated,
-      outcome: history.outcome,
+      outcome: journaled ? governedRunOutcome(session, governedState.status) : history.outcome,
+      ...(journaled ? { run_status: governedState.status } : {}),
       lifecycle_state: lifecycle.lifecycle_state,
       lifecycle_terminal: lifecycle.terminal,
       lifecycle_requires_reconciliation: lifecycle.requires_reconciliation,
       trust_posture: verification.trust_posture,
-      verification_result: verification.verification_result,
+      verification_result: journaled
+        ? GOVERNED_VERIFICATION_RESULT[governedRunVerification(governedState)]
+        : verification.verification_result,
       write_outcome: verification.write_outcome,
       write_governance_status: verification.write_governance_status,
       write_risk_bucket: verification.write_risk_bucket,
@@ -560,13 +648,11 @@ export async function collectSessionShowSummary(sessionID: string): Promise<Sess
         ? {
             status: snapshot?.status ?? governedState.status,
             current_step: snapshot?.currentStep?.title,
-            verification: governedState.governance.verification.required
-              ? governedState.governance.verification.satisfied
-                ? "passed"
-                : "failed"
-              : "incomplete",
+            verification: governedRunVerification(governedState),
             receipt_count: governedState.governance.verification.receiptIds.length,
             pending_approval_ids: governedState.pendingApprovalIds,
+            // The same bounded, redacted, worker-only field the run snapshot serves.
+            ...(snapshot?.failure ? { failure: snapshot.failure } : {}),
             ...(governedState.draft
               ? {
                   draft: {
@@ -783,14 +869,8 @@ export function formatSessionTimeline(rows: SessionTimelineRow[]) {
 export function formatSessionShowSummary(summary: SessionShowSummary) {
   const governedRun = summary.governed_run
   if (governedRun) {
-    const outcome =
-      governedRun.status === "completed"
-        ? "Completed"
-        : governedRun.status === "failed" || governedRun.status === "cancelled"
-          ? "Failed"
-          : governedRun.status === "waiting_approval"
-            ? "Blocked"
-            : "Active"
+    // The same machine outcome `session list` shows for this run.
+    const outcome = formatSessionOutcome(summary.run_status ? summary.outcome : runStatusOutcome(governedRun.status))
     const identityRows: string[][] = [
       ["Session", summary.id],
       ["Title", summary.title],
@@ -813,6 +893,12 @@ export function formatSessionShowSummary(summary: SessionShowSummary) {
         ["Lifecycle", governedRun.status.replaceAll("_", " ")],
         ["Verification", `${governedRun.verification} (${governedRun.receipt_count} receipt${governedRun.receipt_count === 1 ? "" : "s"})`],
         ["Pending approvals", governedRun.pending_approval_ids.join(", ") || "none"],
+        ...(governedRun.failure
+          ? [
+              ["Failure code", governedRun.failure.code],
+              ...(governedRun.failure.message ? [["Failure", governedRun.failure.message]] : []),
+            ]
+          : []),
       ]),
       ...(governedRun.draft ? ["", `Draft (${governedRun.draft.type})`, governedRun.draft.content] : []),
     ].join(EOL)

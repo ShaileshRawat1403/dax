@@ -2,6 +2,7 @@ import { Log } from "@/util/log"
 import { RunLifecycle } from "@/state/run-lifecycle"
 import { ApprovalTransitions } from "@/approval/approval-transitions"
 import { appendEventOnly } from "@/state/events/event-transitions"
+import { readRunEvents } from "@/state/events/run-event-store"
 import type { WorkflowContext, WorkflowExecutionResult, WorkflowStepResult } from "./types"
 import { Identifier } from "@/id/id"
 import { createMutationReceipt } from "@/sdlc/mutation-receipt"
@@ -21,8 +22,30 @@ import type { WorkerInvocation } from "@/worker/worker-adapter"
 import type { RuntimePolicy } from "@/execution/execution-contract"
 import { verifyWorkerPatch } from "@/worker/worker-verification"
 import type { CheckDefinition, CheckResult } from "@/sdlc/check-types"
-import { runSandboxedCommand, runSandboxedWorkerCheck } from "@/worker/worker-sandbox"
+import {
+  registerTrustedCheckout,
+  runSandboxedCommand,
+  runSandboxedWorkerCheck,
+  unregisterTrustedCheckout,
+} from "@/worker/worker-sandbox"
 import { startEgressProxy } from "@/worker/egress-proxy"
+import {
+  ApprovalSnapshotSchema,
+  captureSnapshot,
+  pathsChangedBetween,
+  pinSnapshot,
+  releaseSnapshotPins,
+  renderSnapshot,
+  SnapshotRefusal,
+  type ApprovalSnapshot,
+} from "@/worker/approval-snapshot"
+import { recordRunOwner } from "@/worker/run-owner"
+import {
+  forgetCheckoutGit,
+  hostGitEnv,
+  recordCheckoutGit,
+  removeCheckout,
+} from "@/worker/checkout-git"
 import { z } from "zod"
 import { discoverAntigravityModels, requireAntigravityModel } from "@/worker/antigravity-models"
 import { requireFixedWorkflowCapability, recordFixedWorkflowResolution } from "./capability-identity"
@@ -53,9 +76,12 @@ export type WorkerCheckout = { path: string; cleanup: () => Promise<void> }
 
 export const WorkerPatchSchema = z
   .object({
+    /** Patch text rendered from `snapshot`, binary content included. */
     content: z.string(),
-    /** Repository-relative paths computed by Git after staging the worker's changes. */
+    /** Repository-relative paths that differ between the base and the captured tree. */
     changedPaths: z.array(z.string()),
+    /** The base commit and the captured tree the patch was rendered from. */
+    snapshot: ApprovalSnapshotSchema,
   })
   .strict()
 export type WorkerPatch = z.infer<typeof WorkerPatchSchema>
@@ -84,8 +110,14 @@ export type WorkerRunEffectsShape = {
   ) => Promise<WorkerProcessResult>
   createCheckout: (repoPath: string, runId: string) => Promise<WorkerCheckout>
   runWorker: (invocation: WorkerInvocation, cwd: string) => Promise<WorkerProcessResult>
-  /** Kernel-owned diff and changed paths (including untracked files). */
+  /** Kernel-owned capture: the checkout's tree, and the patch from the base to it. */
   computeDiff: (checkoutPath: string) => Promise<WorkerPatch>
+  /** Paths that differ between two captured trees of the same checkout. */
+  changedBetween: (checkoutPath: string, fromTree: string, toTree: string) => Promise<string[]>
+  /** Keep the base and the tree presented for approval after the checkout is removed. */
+  pinSnapshot: (checkoutPath: string, snapshot: ApprovalSnapshot) => Promise<void>
+  /** Remove a run's pins if they still hold exactly this snapshot (from the user's repository). */
+  releasePins: (repoPath: string, runId: string, snapshot: ApprovalSnapshot) => Promise<void>
   /** DAX-owned verification command runner; injectable for workflow tests. */
   runVerification: (check: CheckDefinition) => Promise<CheckResult>
 }
@@ -102,22 +134,69 @@ const defaultEffects: WorkerRunEffectsShape = {
   async createCheckout(repoPath, runId) {
     const root = path.join(repoPath, ".dax", "worker-checkouts")
     const checkoutPath = path.join(root, runId)
+    // Resolve the shared git dir from the user's repository before any worker
+    // runs. Sandbox plans mount it from this record, never from the checkout's
+    // `.git` file, which the worker can rewrite.
+    const commonDir = Bun.spawn(["git", "-C", repoPath, "rev-parse", "--git-common-dir"], {
+      env: hostGitEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await commonDir.exited) !== 0) {
+      throw new Error(`git rev-parse --git-common-dir failed: ${await new Response(commonDir.stderr).text()}`)
+    }
+    const gitCommonDir = path.resolve(repoPath, (await new Response(commonDir.stdout).text()).trim())
+    // Resolve the base once, and create the checkout from that exact commit, so
+    // a HEAD that moves during setup cannot change what the run is measured against.
+    const head = Bun.spawn(["git", "-C", repoPath, "rev-parse", "--verify", "HEAD^{commit}"], {
+      env: hostGitEnv(),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await head.exited) !== 0) {
+      throw new Error(`git rev-parse HEAD failed: ${await new Response(head.stderr).text()}`)
+    }
+    const baseCommit = (await new Response(head.stdout).text()).trim()
     await mkdir(root, { recursive: true })
-    const add = Bun.spawn(["git", "-C", repoPath, "worktree", "add", "--detach", checkoutPath, "HEAD"], {
+    const add = Bun.spawn(["git", "-C", repoPath, "worktree", "add", "--detach", checkoutPath, baseCommit], {
+      env: hostGitEnv(),
       stdout: "pipe",
       stderr: "pipe",
     })
     if ((await add.exited) !== 0) {
       throw new Error(`git worktree add failed: ${await new Response(add.stderr).text()}`)
     }
+    // Both records are made here, before the caller launches any worker: the
+    // common git dir for sandbox mounts, and the worktree's own git dir and
+    // work tree for every host-side git call in computeDiff.
+    try {
+      registerTrustedCheckout(checkoutPath, gitCommonDir)
+      await recordCheckoutGit({ checkoutPath, gitCommonDir, baseCommit, runId })
+    } catch (error) {
+      unregisterTrustedCheckout(checkoutPath)
+      forgetCheckoutGit(checkoutPath)
+      // No worker has run, so git's plain removal applies; if even that fails,
+      // report both problems rather than hiding either.
+      const cleanupError = await removeCheckout({ repoPath, checkoutPath }).then(
+        () => undefined,
+        (cleanup: unknown) => cleanup,
+      )
+      if (!cleanupError) throw error
+      throw new Error(
+        `${error instanceof Error ? error.message : String(error)}; ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+        { cause: error },
+      )
+    }
     return {
       path: checkoutPath,
       async cleanup() {
-        const rm = Bun.spawn(["git", "-C", repoPath, "worktree", "remove", "--force", checkoutPath], {
-          stdout: "pipe",
-          stderr: "pipe",
-        })
-        await rm.exited
+        // Remove first: the fallback needs the record of what git wrote.
+        try {
+          await removeCheckout({ repoPath, checkoutPath })
+        } finally {
+          unregisterTrustedCheckout(checkoutPath)
+          forgetCheckoutGit(checkoutPath)
+        }
       },
     }
   },
@@ -159,30 +238,17 @@ const defaultEffects: WorkerRunEffectsShape = {
     }
   },
   async computeDiff(checkoutPath) {
-    // Stage everything (disposable checkout) so untracked files appear in
-    // one kernel-computed diff, then read the staged diff against HEAD.
-    const add = Bun.spawn(["git", "-C", checkoutPath, "add", "-A"], { stdout: "pipe", stderr: "pipe" })
-    if ((await add.exited) !== 0) {
-      throw new Error(`git add failed: ${await new Response(add.stderr).text()}`)
-    }
-    const diff = Bun.spawn(["git", "-C", checkoutPath, "diff", "--cached"], { stdout: "pipe", stderr: "pipe" })
-    const paths = Bun.spawn(["git", "-C", checkoutPath, "diff", "--cached", "--name-only", "-z"], {
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const [diffExit, pathsExit] = await Promise.all([diff.exited, paths.exited])
-    if (diffExit !== 0) {
-      throw new Error(`git diff failed: ${await new Response(diff.stderr).text()}`)
-    }
-    if (pathsExit !== 0) {
-      throw new Error(`git diff --name-only failed: ${await new Response(paths.stderr).text()}`)
-    }
-    const [content, changedPaths] = await Promise.all([
-      new Response(diff.stdout).text(),
-      new Response(paths.stdout).text().then((output) => output.split("\0").filter(Boolean)),
-    ])
-    return { content, changedPaths }
+    // Stage everything in the checkout (untracked files included) and write it
+    // as a tree, then render the patch from the recorded base to that tree.
+    // Every git call goes through the checkout's recorded git dir and work
+    // tree; without a record this fails before git starts.
+    const snapshot = await captureSnapshot(checkoutPath)
+    const rendered = await renderSnapshot(checkoutPath, snapshot)
+    return { ...rendered, snapshot }
   },
+  changedBetween: pathsChangedBetween,
+  pinSnapshot,
+  releasePins: releaseSnapshotPins,
   runVerification: runSandboxedWorkerCheck,
 }
 
@@ -320,6 +386,7 @@ export class WorkerRunWorkflow {
     }
 
     const approvalResult = await this.executeRequestApproval(workerId)
+    if (!approvalResult.success) await this.releasePins()
     stepResults.push(approvalResult)
     if (!approvalResult.success) {
       return { success: false, stepResults, error: approvalResult.error ?? "request_approval failed" }
@@ -330,9 +397,64 @@ export class WorkerRunWorkflow {
   }
 
   private diffContent: string | null = null
+  /** Set once this run's snapshot is pinned; cleared when the pins are released. */
+  private pinned: { repoPath: string; snapshot: ApprovalSnapshot } | null = null
+
+  /**
+   * Release this run's pins after a failure, but only when the run's event log
+   * proves no approval request was durably recorded. A pinned run always has a
+   * log holding its capture (mutation_recorded with the pinned base and tree,
+   * written before pinning), so that event is required as evidence the log is
+   * the real, complete one. A missing or empty log (a missing journal reads as
+   * empty), a log without that capture, a log that cannot be read, or a log
+   * with an approval request: in every such case the pins stay, for recovery,
+   * and the reason is logged. Release failures are logged too; those pins are
+   * then left for an explicit action.
+   */
+  private async releasePins(): Promise<void> {
+    const pinned = this.pinned
+    if (!pinned) return
+    this.pinned = null
+    const keep = (reason: string, error?: unknown) =>
+      log.error(`worker_run kept pins: ${reason}`, {
+        runId: this.runId,
+        ...(error === undefined ? {} : { error: error instanceof Error ? error.message : String(error) }),
+      })
+    let events: Awaited<ReturnType<typeof readRunEvents>>
+    try {
+      events = await readRunEvents(this.runId)
+    } catch (error) {
+      keep("could not read the run's events to rule out an approval request", error)
+      return
+    }
+    const captureRecorded = events.some((event) => {
+      if (event.type !== "mutation_recorded") return false
+      const snapshot = (event.payload as { snapshot?: ApprovalSnapshot }).snapshot
+      return snapshot?.baseCommit === pinned.snapshot.baseCommit && snapshot.tree === pinned.snapshot.tree
+    })
+    if (!captureRecorded) {
+      keep(
+        events.length === 0
+          ? "the run's event log is missing or empty, so it cannot rule out an approval request"
+          : "the run's event log does not hold the pinned capture, so it cannot rule out an approval request",
+      )
+      return
+    }
+    if (events.some((event) => event.type === "approval_requested")) {
+      keep("an approval request was recorded before the failure")
+      return
+    }
+    await WorkerRunEffects.current.releasePins(pinned.repoPath, this.runId, pinned.snapshot).catch((error: unknown) => {
+      log.error("worker_run pin release failed", {
+        runId: this.runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    })
+  }
 
   private async executeRunWorker(workerId: ExternalWorkerId, repoPath: string): Promise<WorkflowStepResult> {
     const stepId = `step_${Identifier.create("part", false)}`
+    let activeStepId = stepId
     await RunLifecycle.addStep(this.runId, stepId, `Run governed worker (${workerId})`, "executed")
     await RunLifecycle.startStep(this.runId, stepId)
 
@@ -369,6 +491,9 @@ export class WorkerRunWorkflow {
         },
       })
 
+      // Before any checkout or pin exists: recovery uses this to tell a quiet
+      // run from one whose process is gone.
+      await recordRunOwner(this.runId)
       checkout = await WorkerRunEffects.current.createCheckout(repoPath, this.runId)
 
       // Routed through the registry rather than the legacy external-CLI
@@ -465,6 +590,7 @@ export class WorkerRunWorkflow {
       await appendEventOnly(this.runId, "mutation_recorded", {
         receiptIds: [mutationReceipt.receiptId],
         changedPaths: mutationReceipt.changedPaths,
+        snapshot: patch.snapshot,
       })
 
       await RunLifecycle.completeStep(this.runId, stepId, [
@@ -478,18 +604,38 @@ export class WorkerRunWorkflow {
         return verification
       }
 
-      if (this.contract.runtimePolicy?.workerConversation) {
-        const after = WorkerPatchSchema.parse(await WorkerRunEffects.current.computeDiff(checkout.path))
-        if (
-          after.content !== patch.content ||
-          JSON.stringify(after.changedPaths) !== JSON.stringify(patch.changedPaths)
-        ) {
-          throw new Error("Verification changed the AGY candidate patch; refusing approval of unverified changes.")
-        }
+      // Verification must have run against exactly the tree that will be
+      // presented. Capture again for every worker; if anything in the checkout
+      // changed (a formatter, a generated file, a snapshot update), the change
+      // that passed verification is not the change that was reviewed, so the
+      // run fails instead of asking for approval.
+      const confirmStepId = `step_${Identifier.create("part", false)}`
+      await RunLifecycle.addStep(this.runId, confirmStepId, "Confirm verified change", "executed")
+      await RunLifecycle.startStep(this.runId, confirmStepId)
+      activeStepId = confirmStepId
+      const after = WorkerPatchSchema.parse(await WorkerRunEffects.current.computeDiff(checkout.path))
+      if (after.snapshot.tree !== patch.snapshot.tree || after.snapshot.baseCommit !== patch.snapshot.baseCommit) {
+        const changed = await WorkerRunEffects.current.changedBetween(
+          checkout.path,
+          patch.snapshot.tree,
+          after.snapshot.tree,
+        )
+        const message = `Verification changed the checkout (${changed.join(", ") || "tree differs"}); the verified change is not the captured one, so DAX will not ask for approval.`
+        log.error("worker_run verification changed checkout", { runId: this.runId, workerId, changed })
+        await RunLifecycle.failStep(this.runId, confirmStepId, { code: "verification_changed_checkout", message })
+        await this.failRun("verification_changed_checkout", message)
+        return { stepId: confirmStepId, success: false, outputs: [], error: message }
       }
+
+      // Pin, then persist the draft. If anything fails between the two, the
+      // catch below releases the pins (compare-and-delete), so a change that
+      // was never presented does not stay pinned.
+      await WorkerRunEffects.current.pinSnapshot(checkout.path, patch.snapshot)
+      this.pinned = { repoPath, snapshot: patch.snapshot }
 
       const draftId = `draft_${Identifier.create("session", false)}`
       await RunLifecycle.createDraft(this.runId, draftId, "patch", patch.content, undefined)
+      await RunLifecycle.completeStep(this.runId, confirmStepId, [`tree:${patch.snapshot.tree}`])
 
       log.info("run_worker completed", { runId: this.runId, workerId, diffBytes: patch.content.length })
       return {
@@ -505,11 +651,21 @@ export class WorkerRunWorkflow {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       log.error("run_worker failed", { runId: this.runId, workerId, error: message })
-      await RunLifecycle.failStep(this.runId, stepId, { code: "worker_failed", message })
-      await this.failRun("execution_error", message)
-      return { stepId, success: false, outputs: [], error: message }
+      await this.releasePins()
+      // A refusal to present the change keeps its own code; anything else is a worker failure.
+      const refusal = error instanceof SnapshotRefusal ? error.code : undefined
+      await RunLifecycle.failStep(this.runId, activeStepId, { code: refusal ?? "worker_failed", message })
+      await this.failRun(refusal ?? "execution_error", message)
+      return { stepId: activeStepId, success: false, outputs: [], error: message }
     } finally {
-      await checkout?.cleanup().catch(() => {})
+      // A failed cleanup leaves the checkout in the repository; say so rather
+      // than swallowing it. The run's own outcome is already settled.
+      await checkout?.cleanup().catch((error: unknown) => {
+        log.error("worker checkout cleanup failed", {
+          runId: this.runId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
     }
   }
 

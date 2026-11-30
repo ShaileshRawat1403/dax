@@ -6,6 +6,7 @@ import { cmd } from "./cmd"
 import { bootstrap } from "../bootstrap"
 import { UI } from "../ui"
 import { RunGateway } from "../../server/run-gateway"
+import type { RunSnapshot } from "../../server/run-contract"
 import { ExternalWorkerId, missingWorkerAuthEnv } from "../../worker/worker-adapter"
 import { buildEgressAllowlist } from "../../worker/egress-allowlist"
 import { detectChecks } from "../../sdlc/check-catalog"
@@ -91,6 +92,37 @@ export function renderVetoCard(opts: {
     lines.push(`Verify:       ${opts.verification.join(", ")}  [${opts.sources.verification}]`)
   lines.push(sep, "Press Enter to start the run, Ctrl-C to abort.")
   return lines.join(EOL)
+}
+
+/**
+ * What `dax worker run` prints when the run ends. The first line keeps the
+ * coarse terminalReason as before; a failed run that recorded its own failure
+ * adds that code and message. Older runs without one print only the first line.
+ */
+export function terminalRunLines(snapshot: Pick<RunSnapshot, "status" | "terminalReason" | "failure">): string[] {
+  const reason = snapshot.terminalReason ? ` (${snapshot.terminalReason})` : ""
+  return [
+    `Run ${snapshot.status}${reason}.`,
+    ...(snapshot.failure
+      ? [
+          `Failure code: ${snapshot.failure.code}`,
+          ...(snapshot.failure.message ? [`Failure: ${snapshot.failure.message}`] : []),
+        ]
+      : []),
+  ]
+}
+
+export function workerRunOutcome(snapshot: Pick<RunSnapshot, "status" | "pendingApprovalCount">) {
+  switch (snapshot.status) {
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return "terminal"
+    case "waiting_approval":
+      return "review"
+    default:
+      return snapshot.pendingApprovalCount > 0 ? "review" : "active"
+  }
 }
 
 /** Resolves true on Enter/any key, false on Ctrl-C. */
@@ -379,37 +411,40 @@ export const WorkerCommand = cmd({
             spinner.start(progress)
             for (;;) {
               const snapshot = await RunGateway.getSnapshot(created.runId)
-              const nextProgress = snapshot.currentStep?.title ?? `Run ${snapshot.status.replaceAll("_", " ")}`
-              if (nextProgress !== progress && snapshot.status !== "waiting_approval") {
-                spinner.stop(progress)
-                progress = nextProgress
-                spinner.start(progress)
+              const outcome = workerRunOutcome(snapshot)
+              if (outcome === "terminal") {
+                const [headline, ...details] = terminalRunLines(snapshot)
+                spinner.stop(headline, snapshot.status === "completed" ? 0 : 1)
+                for (const line of details) UI.println(line)
+                if (snapshot.status !== "completed") process.exitCode = 1
+                return
               }
-              if (snapshot.status === "waiting_approval" || snapshot.pendingApprovalCount > 0) {
-                spinner.stop("Worker finished and DAX verification completed")
+              if (outcome === "review") {
                 const approvals = await RunGateway.getApprovals(created.runId)
-                const approval = approvals.find((item) => item.status === "pending")
-                UI.println(`${EOL}Kernel diff is ready for review.`)
-                UI.println("DAX verification receipts were recorded before this review gate.")
+                const approval = approvals.find((item) => item.type === "patch_apply" && item.status === "pending")
+                spinner.stop()
                 if (approval) {
+                  UI.println(`${EOL}Saved patch is awaiting review.`)
+                  UI.println(`Review the patch and verification evidence: dax session show ${created.runId}`)
                   UI.println(
                     `Approve with: dax approvals resolve ${approval.approvalId} --run ${created.runId} --decision approve`,
                   )
                   UI.println(
                     `Deny with:    dax approvals resolve ${approval.approvalId} --run ${created.runId} --decision deny`,
                   )
+                  UI.println(`After approving, create a local branch with: dax worker branch ${created.runId}`)
                 } else {
-                  UI.println(`List approvals: dax approvals --session ${created.runId}`)
+                  UI.println(`${EOL}Run ${created.runId} reached an approval gate.`)
+                  UI.println(`Check current approvals: dax approvals --session ${created.runId}`)
+                  UI.println(`Inspect the run: dax session show ${created.runId}`)
                 }
-                UI.println(`Inspect the run: dax session show ${created.runId}`)
                 return
               }
-              if (["completed", "failed", "cancelled"].includes(snapshot.status)) {
-                const reason = snapshot.terminalReason ? ` (${snapshot.terminalReason})` : ""
-                spinner.stop(`Run ${snapshot.status}${reason}`, snapshot.status === "completed" ? 0 : 1)
-                UI.println(`${EOL}Run ${snapshot.status}${reason}.`)
-                if (snapshot.status !== "completed") process.exitCode = 1
-                return
+              const nextProgress = snapshot.currentStep?.title ?? `Run ${snapshot.status.replaceAll("_", " ")}`
+              if (nextProgress !== progress) {
+                spinner.stop(progress)
+                progress = nextProgress
+                spinner.start(progress)
               }
               if (Date.now() > deadline) {
                 spinner.stop("Run is still active", 1)
@@ -418,6 +453,57 @@ export const WorkerCommand = cmd({
                 return
               }
               await Bun.sleep(1000)
+            }
+          })
+        },
+      )
+      .command(
+        "branch <run>",
+        "create or list local branches holding an approved worker run's reviewed change",
+        (y: Argv) =>
+          y
+            .positional("run", { describe: "run id of an approved worker run", type: "string", demandOption: true })
+            .option("name", { describe: "branch name (default: dax/<short run id>-<task>)", type: "string" })
+            .option("list", { describe: "list local branch tips holding the approved change", type: "boolean" })
+            .conflicts("list", "name")
+            .option("json", { describe: "output machine-readable JSON", type: "boolean", default: false }),
+        async (args) => {
+          await bootstrap(process.cwd(), async () => {
+            const { branchResultLines, createWorkerBranch, listWorkerBranches, WorkerBranchRefusal } = await import(
+              "../../worker/worker-branch"
+            )
+            try {
+              if (args.list) {
+                const result = await listWorkerBranches(String(args.run))
+                if (args.json) {
+                  process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+                } else if (result.branches.length === 0) {
+                  UI.println(`No local branch tip holds the reviewed change for ${result.runId}.`)
+                } else {
+                  for (const { branch, commit } of result.branches) UI.println(`${branch}\t${commit}`)
+                }
+                return
+              }
+              const result = await createWorkerBranch({
+                runId: String(args.run),
+                name: typeof args.name === "string" ? args.name : undefined,
+              })
+              if (args.json) {
+                process.stdout.write(JSON.stringify(result, null, 2) + "\n")
+                return
+              }
+              for (const line of branchResultLines(result)) UI.println(line)
+            } catch (error) {
+              if (error instanceof WorkerBranchRefusal) {
+                if (args.json) {
+                  process.stdout.write(JSON.stringify({ refused: error.code, message: error.message }, null, 2) + "\n")
+                } else {
+                  UI.error(error.message)
+                }
+                process.exitCode = 1
+                return
+              }
+              throw error
             }
           })
         },

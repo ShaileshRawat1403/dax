@@ -100,8 +100,10 @@ function successfulEffects(invocations: WorkerInvocation[]) {
       return {
         content: "diff --git a/src/is-even.ts b/src/is-even.ts\n+export const isEven = (n: number) => n % 2 === 0",
         changedPaths: ["src/is-even.ts"],
+        snapshot: { baseCommit: "a".repeat(40), tree: "b".repeat(40) },
       }
     },
+    async pinSnapshot() {},
     async runVerification(check: CheckDefinition): Promise<CheckResult> {
       return passedCheck(check)
     },
@@ -374,7 +376,7 @@ describe("worker_run evidence contract (event harness)", () => {
       },
       async computeDiff() {
         diffObserved = true
-        return { content: "diff that must not be admitted", changedPaths: ["src/unsafe.ts"] }
+        return { content: "diff that must not be admitted", changedPaths: ["src/unsafe.ts"], snapshot: { baseCommit: "a".repeat(40), tree: "b".repeat(40) } }
       },
     })
 

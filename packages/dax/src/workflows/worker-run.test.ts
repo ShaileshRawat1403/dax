@@ -41,8 +41,13 @@ describe("worker observation runtime boundaries", () => {
       WorkerPatchSchema.parse({
         content: "diff --git a/src/x.ts b/src/x.ts\n+added",
         changedPaths: ["src/x.ts"],
+        snapshot: { baseCommit: "a".repeat(40), tree: "b".repeat(40) },
       }),
     ).toBeDefined()
+    // A capture without the base and tree it was rendered from is not accepted.
+    expect(() =>
+      WorkerPatchSchema.parse({ content: "diff --git a/src/x.ts b/src/x.ts\n+added", changedPaths: ["src/x.ts"] }),
+    ).toThrow()
   })
 
   test("rejects malformed and unknown process observation fields", () => {
@@ -213,7 +218,7 @@ describe("WorkerRunEffects seam", () => {
       },
       async computeDiff() {
         calls.push("diff")
-        return { content: "diff --git a/src/x.ts b/src/x.ts\n+added", changedPaths: ["src/x.ts"] }
+        return { content: "diff --git a/src/x.ts b/src/x.ts\n+added", changedPaths: ["src/x.ts"], snapshot: { baseCommit: "a".repeat(40), tree: "b".repeat(40) } }
       },
     })
 

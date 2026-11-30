@@ -10,7 +10,8 @@ const MAX_CHRONOLOGY_ITEMS = 200
 type CanonicalEvent<Type extends RunEventPayload["type"]> = Omit<RunEventEnvelope, "type" | "payload"> &
   Extract<RunEventPayload, { type: Type }>
 
-function boundedText(value: string | null | undefined): string | undefined {
+/** Operator-facing text bound shared with other public run projections (512 characters, then "…"). */
+export function boundedText(value: string | null | undefined): string | undefined {
   if (!value) return undefined
   return value.length <= MAX_TEXT_LENGTH ? value : `${value.slice(0, MAX_TEXT_LENGTH - 1)}…`
 }

@@ -145,6 +145,13 @@ export const RunSnapshot = z
     artifactSummary: RunArtifactSummary.optional(),
     workflow: WorkflowSummary.optional(),
     terminalReason: WorkflowTerminalReasonSchema.optional(),
+    /**
+     * The failure the run recorded, when it failed with one: its own code and
+     * message (for example verification_changed_checkout). terminalReason keeps
+     * its coarse value; this field adds the detail. Absent for runs that did not
+     * fail, and for failed runs that recorded no error (older runs).
+     */
+    failure: z.object({ code: z.string(), message: z.string().optional() }).meta({ ref: "RunFailureV1" }).optional(),
     metadata: z.record(z.string(), z.any()).optional(),
     lastEvent: z
       .object({

@@ -696,7 +696,20 @@ async function runWorkerCase(input: {
         })
       }
       await input.write?.(checkout)
-      expectedDiff = await runGit(checkout, ["diff"])
+      // The draft is rendered from the pinned base and captured tree with these
+      // options (see worker/approval-snapshot.ts); the worker's working-tree diff
+      // against its base must match it byte for byte.
+      expectedDiff = await runGit(checkout, [
+        "diff",
+        "--binary",
+        "--full-index",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+      ])
       return {
         exitCode: input.malformedProcess ? ("zero" as unknown as number) : (input.processExit ?? 0),
         stdout: "worker observed",
@@ -711,6 +724,7 @@ async function runWorkerCase(input: {
             return {
               content: "diff --git a/src/base.ts b/src/base.ts\n+malformed",
               changedPaths: [42 as unknown as string],
+              snapshot: { baseCommit: "0".repeat(40), tree: "0".repeat(40) },
             }
           },
         }
