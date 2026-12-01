@@ -391,3 +391,153 @@ test("with two pending patches each brief names its own approval, and a critical
   expect(governance.decisionBrief(two)?.approvalId).toBe("apr_first")
   expect(governance.decisionBrief(two, { ...two.approvals[0], status: "approved" })).toBeUndefined()
 })
+
+test("summarizeApprovals aggregates multi-approval state without inferring approval from missing entries", () => {
+  expect(governance.summarizeApprovals(run({ approvals: [] }))).toEqual({
+    total: 0,
+    pendingCount: 0,
+    approvedCount: 0,
+    rejectedCount: 0,
+    unknownCount: 0,
+    status: undefined,
+    label: undefined,
+  })
+
+  expect(
+    governance.summarizeApprovals(
+      run({
+        approvals: [
+          { approvalId: "apr_1", status: "approved" },
+          { approvalId: "apr_2", status: "pending" },
+        ],
+      }),
+    ),
+  ).toMatchObject({
+    total: 2,
+    approvedCount: 1,
+    pendingCount: 1,
+    status: "pending",
+    label: "Approval pending (1 of 2)",
+  })
+
+  expect(
+    governance.summarizeApprovals(
+      run({
+        approvals: [
+          { approvalId: "apr_1", status: "approved" },
+          { approvalId: "apr_2", status: "rejected" },
+        ],
+      }),
+    ),
+  ).toMatchObject({
+    total: 2,
+    approvedCount: 1,
+    rejectedCount: 1,
+    status: "rejected",
+    label: "Denied",
+  })
+
+  expect(
+    governance.summarizeApprovals(
+      run({
+        approvals: [{ approvalId: "apr_1", status: "approved" }, { approvalId: "apr_2" }],
+      }),
+    ),
+  ).toMatchObject({
+    total: 2,
+    approvedCount: 1,
+    unknownCount: 1,
+    status: "unknown",
+    label: "Approval status unknown",
+  })
+
+  expect(
+    governance.summarizeApprovals(
+      run({
+        approvals: [
+          { approvalId: "apr_1", status: "approved" },
+          { approvalId: "apr_2", status: "approved" },
+        ],
+      }),
+    ),
+  ).toMatchObject({
+    total: 2,
+    approvedCount: 2,
+    status: "approved",
+    label: "All 2 approvals approved",
+  })
+})
+
+test("decisionBrief separates individual approval risk from safeguard risk while keeping critical gates", () => {
+  const highApprovalMediumRun = run(
+    { safeguards: { risk: "medium", network: { mode: "none" } } },
+    { approvalId: "apr_high", title: "Modify schema", risk: "high" },
+  )
+  const highBrief = governance.decisionBrief(highApprovalMediumRun)!
+  expect(highBrief.approvalRisk).toBe("high")
+  expect(highBrief.safeguardRisk).toBe("medium")
+  expect(highBrief.risk).toBe("high")
+  expect(highBrief.approve).toBe(`dax approvals resolve apr_high --run ${runId} --decision approve`)
+
+  const lowApprovalCriticalRun = run(
+    { safeguards: { risk: "critical", network: { mode: "none" } } },
+    { approvalId: "apr_low", title: "Minor note", risk: "low" },
+  )
+  const blockedBrief = governance.decisionBrief(lowApprovalCriticalRun)!
+  expect(blockedBrief.approvalRisk).toBe("low")
+  expect(blockedBrief.safeguardRisk).toBe("critical")
+  expect(blockedBrief.risk).toBe("critical")
+  expect(blockedBrief.level).toBe("blocked")
+  expect(blockedBrief.approve).toBeUndefined()
+
+  const unknownApprovalRun = run(
+    { safeguards: { risk: "low", network: { mode: "none" } } },
+    { approvalId: "apr_unknown", title: "Unspecified risk", risk: undefined },
+  )
+  const unknownBrief = governance.decisionBrief(unknownApprovalRun)!
+  expect(unknownBrief.approvalRisk).toBe("unknown")
+  expect(unknownBrief.safeguardRisk).toBe("low")
+  expect(unknownBrief.risk).toBe("medium")
+})
+
+test("runPhases reflects multi-approval pending, rejected, and unknown states accurately", () => {
+  const mixedPending = governance.runPhases(
+    run({
+      status: "waiting_approval",
+      approvals: [
+        { approvalId: "apr_1", status: "approved" },
+        { approvalId: "apr_2", status: "pending" },
+      ],
+    }),
+  )
+  expect(mixedPending.current).toBe("verifying")
+  expect(mixedPending.phases.find((phase: { name: string }) => phase.name === "verifying")).toMatchObject({
+    state: "current",
+  })
+
+  const mixedRejected = governance.runPhases(
+    run({
+      status: "failed",
+      activity: [{ eventType: "execution_started" }, { eventType: "approval_requested" }],
+      approvals: [
+        { approvalId: "apr_1", status: "approved" },
+        { approvalId: "apr_2", status: "denied" },
+      ],
+    }),
+  )
+  expect(mixedRejected.current).toBe("verifying")
+  expect(mixedRejected.phases.find((phase: { name: string }) => phase.name === "verifying")).toMatchObject({
+    state: "failed",
+  })
+
+  const mixedUnknown = governance.runPhases(
+    run({
+      status: "completed",
+      activity: [{ eventType: "execution_started" }, { eventType: "approval_requested" }],
+      approvals: [{ approvalId: "apr_1", status: "approved" }, { approvalId: "apr_2" }],
+    }),
+  )
+  expect(mixedUnknown.phases.find((phase: { name: string }) => phase.name === "verifying")).toMatchObject({
+    state: "failed",
+  })
+})

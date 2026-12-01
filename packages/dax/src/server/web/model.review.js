@@ -391,6 +391,44 @@ function firstEvent(activity, ...types) {
   return activity.find((entry) => types.includes(entry.eventType))
 }
 
+export const reviewViews = ["changes", "checks", "approval", "inspector"]
+
+/**
+ * Resolves the active review panel tab. Explicit choices always win; only an
+ * unvisited run with no explicit choice selects a default based on pending
+ * approvals first, then failed verification checks, then changes.
+ */
+export function defaultReviewView({ explicitView, pendingApproval, checksFailed } = {}) {
+  if (reviewViews.includes(explicitView)) return explicitView
+  if (pendingApproval) return "approval"
+  if (checksFailed) return "checks"
+  return "changes"
+}
+
+/** Browser-safe repository basename without leaking parent filesystem paths. */
+export function projectDisplayName(repository, fallback = "") {
+  if (!repository || typeof repository !== "string") return fallback
+  const parts = repository.split(/[\\/]/).filter(Boolean)
+  return parts.at(-1) || fallback
+}
+
+function summarizeRunApprovals(approvals) {
+  const list = Array.isArray(approvals) ? approvals : []
+  const total = list.length
+  let pendingCount = 0
+  let approvedCount = 0
+  let rejectedCount = 0
+  let unknownCount = 0
+  for (const item of list) {
+    const itemStatus = item?.status
+    if (itemStatus === "pending") pendingCount += 1
+    else if (itemStatus === "approved") approvedCount += 1
+    else if (itemStatus === "rejected" || itemStatus === "denied") rejectedCount += 1
+    else unknownCount += 1
+  }
+  return { total, pendingCount, approvedCount, rejectedCount, unknownCount }
+}
+
 /**
  * Condenses the canonical event list into the few milestones a reviewer cares
  * about. Each milestone is done, current, failed, or upcoming. Upcoming steps
@@ -409,7 +447,7 @@ export function milestones(run, now = Date.now()) {
   const resolved = firstEvent(activity, "approval_resolved")
   const completed = firstEvent(activity, "workflow_completed")
   const checks = checkSummary(run.verification)
-  const approval = run.approvals?.[0]
+  const approvals = summarizeRunApprovals(run.approvals)
   const steps = []
 
   const queued = firstEvent(activity, "execution_queued")
@@ -468,21 +506,27 @@ export function milestones(run, now = Date.now()) {
     let state = "upcoming"
     let detail = ""
     let label = "Review"
-    if (requested) {
-      const decision = approval?.status
-      if (decision === "approved" || (resolved && !decision)) {
-        state = "done"
-        detail = "Approved"
-      } else if (decision === "rejected") {
-        state = "failed"
-        detail = "Denied"
-      } else if (decision === "pending" || status === "waiting_approval") {
+    if (requested || approvals.total > 0) {
+      if (approvals.pendingCount > 0 || status === "waiting_approval") {
         state = "current"
         label = "Waiting for review"
-        detail = "Approve or deny in the DAX CLI"
-      } else if (decision) {
+        detail =
+          approvals.pendingCount > 1
+            ? `${approvals.pendingCount} approvals waiting in the DAX CLI`
+            : "Approve or deny in the DAX CLI"
+      } else if (approvals.rejectedCount > 0) {
+        state = "failed"
+        detail = approvals.rejectedCount > 1 ? `${approvals.rejectedCount} denied` : "Denied"
+      } else if (approvals.total > 0 && approvals.approvedCount === approvals.total && approvals.unknownCount === 0) {
         state = "done"
-        detail = statusLabel(decision)
+        detail = approvals.total > 1 ? `All ${approvals.total} approved` : "Approved"
+      } else if (approvals.unknownCount > 0) {
+        state = terminal ? "failed" : "current"
+        label = "Review status unknown"
+        detail = "Confirm approval outcome in the DAX CLI"
+      } else if (resolved) {
+        state = "done"
+        detail = "Decision recorded"
       }
     } else if (draft) {
       state = "done"

@@ -9,6 +9,7 @@
     <script type="module" src="/review/review.js"></script>
   </head>
   <body>
+    <a class="skip-link" href="#main">Skip to workspace content</a>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
       <symbol id="i-sidebar" viewBox="0 0 16 16">
         <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
@@ -229,119 +230,18 @@
         </div>
       </nav>
 
-      <aside id="run-sidebar" class="sidebar" aria-label="Workspace history">
-        <div class="sidebar-top">
-          <button id="nav-back" class="icon-button" type="button" aria-label="Back" title="Back">
-            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
-          </button>
-          <button id="nav-forward" class="icon-button" type="button" aria-label="Forward" title="Forward">
-            <svg class="icon" aria-hidden="true"><use href="#i-forward" /></svg>
-          </button>
-        </div>
-        <div class="sidebar-head">
-          <p id="project-name" class="project-name">DAX</p>
-          <button
-            id="filter-toggle"
-            class="icon-button"
-            type="button"
-            aria-controls="run-filters"
-            aria-expanded="false"
-            aria-label="Filter runs"
-            title="Filter runs"
-          >
-            <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>
-          </button>
-          <button
-            id="search-toggle"
-            class="icon-button"
-            type="button"
-            aria-controls="search-row"
-            aria-expanded="false"
-            aria-label="Search runs"
-            title="Search runs"
-          >
-            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
-          </button>
-        </div>
-        <div id="search-row" class="search" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
-          <label class="visually-hidden" for="run-filter">Search runs</label>
-          <input id="run-filter" type="search" placeholder="Search runs" autocomplete="off" />
-          <kbd id="search-key" aria-hidden="true">⌘K</kbd>
-        </div>
-        <div class="sidebar-nav">
-          <button id="new-chat" class="nav-row new-chat" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg><span>New chat</span>
-          </button>
-          <button id="new-task" class="nav-row" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span>New task</span>
-          </button>
-          <button id="next-review" class="nav-row" type="button" hidden>
-            <span class="nav-dot" aria-hidden="true"></span><span>Next review</span
-            ><span id="review-count" class="badge"></span>
-          </button>
-        </div>
-        <nav class="workspace-sections" aria-label="Workspace sections">
-          <a class="nav-row" data-section="project" href="/review?section=project"
-            ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Projects</a
-          >
-          <a class="nav-row" data-section="plugins" href="/review?section=plugins"
-            ><svg class="icon" aria-hidden="true"><use href="#i-command" /></svg>Plugins</a
-          >
-          <a class="nav-row" data-section="governance" href="/review?section=governance"
-            ><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg>Governance</a
-          >
-          <a class="nav-row" data-section="account" href="/review?section=account"
-            ><svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>Account</a
-          >
-        </nav>
-        <div id="run-filters" class="filters" role="group" aria-label="Filter runs" hidden>
-          <button type="button" data-filter="all" aria-pressed="true">All</button>
-          <button type="button" data-filter="attention" aria-pressed="false">Needs review</button>
-          <button type="button" data-filter="active" aria-pressed="false">Running</button>
-          <button type="button" data-filter="bad" aria-pressed="false">Failed</button>
-          <button type="button" data-filter="good" aria-pressed="false">Done</button>
-        </div>
-        <div class="sidebar-history">
-          <section class="sidebar-conversations" aria-labelledby="conversations-label">
-            <h2 id="conversations-label" class="history-label">Conversations</h2>
-            <p id="chat-list-status" class="history-status" role="status">Loading conversations…</p>
-            <nav id="chat-list" aria-label="Conversations">
-              <div class="skeleton-list" aria-hidden="true"><span></span><span></span></div>
-            </nav>
-          </section>
-          <h2 class="history-label">Governed worker runs</h2>
-          <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
-          <nav id="run-list" aria-label="Run history">
-            <div class="skeleton-list" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-          </nav>
-        </div>
-        <div
-          id="sidebar-divider"
-          class="pane-divider"
-          role="separator"
-          tabindex="0"
-          aria-label="Resize sidebar"
-          aria-controls="run-sidebar"
-          aria-orientation="vertical"
-          aria-valuemin="220"
-          aria-valuemax="420"
-          aria-valuenow="272"
-          title="Drag to resize. Double-click to reset."
-        ></div>
-      </aside>
       <div id="rail-scrim" class="rail-scrim" aria-hidden="true"></div>
 
       <main id="main" class="panes">
-        <h1 id="page-title" class="visually-hidden">DAX workspace</h1>
+        <h1 id="page-title" class="visually-hidden" tabindex="-1">DAX workspace</h1>
         <section id="task-pane" class="conversation" aria-label="Task" data-mode="loading">
           <header class="thread-head">
             <div class="thread-title">
-              <h2 id="intent" class="run-title"></h2>
+              <h2 id="intent" class="run-title" tabindex="-1"></h2>
               <span id="status" class="pill"></span>
             </div>
             <div class="thread-meta">
-              <span id="repository" class="meta-item"></span>
+              <span id="repository" class="project-pill" title="Repository" hidden></span>
               <time id="created" class="meta-item"></time>
               <button id="run-new-task" class="icon-button" type="button" aria-label="New task" title="New task">
                 <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg>
@@ -368,19 +268,20 @@
               ><svg class="icon" aria-hidden="true"><use href="#i-sparkle" /></svg>Conversation</span
             >
             <h2 id="chat-title" tabindex="-1">Chat</h2>
+            <span id="chat-project" class="project-pill" title="Repository" hidden></span>
           </header>
           <div class="conversation-scroll">
             <div class="conversation-content">
               <section id="chat-thread" aria-labelledby="chat-title" hidden>
                 <div id="chat-empty" class="starter chat-empty">
                   <span class="starter-mark" aria-hidden="true"></span>
-                  <h2>What’s on your mind?</h2>
+                  <h3>What’s on your mind?</h3>
                   <p>Ask a question or plan work in a text-only conversation.</p>
                 </div>
                 <div id="chat-messages"></div>
                 <p id="chat-progress" class="chat-progress" role="status" hidden></p>
               </section>
-              <div id="notice" class="notice" role="status">
+              <div id="notice" class="notice" role="status" tabindex="-1">
                 <div class="skeleton-thread" aria-hidden="true"><span></span><span></span><span></span></div>
                 <span class="visually-hidden">Loading workspace…</span>
               </div>
@@ -392,7 +293,10 @@
               </section>
               <section id="project-page" class="project-page" aria-labelledby="project-title" hidden>
                 <header class="section-heading">
-                  <h2 id="project-title" tabindex="-1">Projects</h2>
+                  <div class="section-title-row">
+                    <h2 id="project-title" tabindex="-1">Projects</h2>
+                    <span id="section-project" class="project-pill" title="Repository" hidden></span>
+                  </div>
                   <p id="section-summary" class="hint"></p>
                   <a id="launch-workspace-link" class="button" href="/review?section=project" hidden
                     >Return to launch workspace</a
@@ -495,7 +399,6 @@
                     id="template-toggle"
                     class="icon-button plus"
                     type="button"
-                    aria-haspopup="menu"
                     aria-expanded="false"
                     aria-controls="templates"
                     aria-label="Start from a template"
@@ -589,14 +492,38 @@
           ></div>
           <div class="review-bar">
             <h2 id="review-title" class="visually-hidden">Review</h2>
-            <div class="tabs" role="group" aria-label="Review sections">
-              <button type="button" data-view="changes" aria-pressed="true" aria-controls="changes">
+            <div class="tabs" role="tablist" aria-label="Review sections">
+              <button
+                id="tab-changes"
+                type="button"
+                role="tab"
+                data-view="changes"
+                aria-selected="true"
+                tabindex="0"
+                aria-controls="changes"
+              >
                 Changes <span id="change-count" class="count"></span><kbd class="tab-key" aria-hidden="true">⌥1</kbd>
               </button>
-              <button type="button" data-view="checks" aria-pressed="false" aria-controls="checks">
+              <button
+                id="tab-checks"
+                type="button"
+                role="tab"
+                data-view="checks"
+                aria-selected="false"
+                tabindex="-1"
+                aria-controls="checks"
+              >
                 Checks <span id="check-count" class="count"></span><kbd class="tab-key" aria-hidden="true">⌥2</kbd>
               </button>
-              <button type="button" data-view="approval" aria-pressed="false" aria-controls="approval">
+              <button
+                id="tab-approval"
+                type="button"
+                role="tab"
+                data-view="approval"
+                aria-selected="false"
+                tabindex="-1"
+                aria-controls="approval"
+              >
                 Approval <span id="approval-dot" class="dot" hidden></span
                 ><kbd class="tab-key" aria-hidden="true">⌥3</kbd>
               </button>
@@ -636,7 +563,7 @@
           </div>
           <div class="review-scroll">
             <p class="review-summary"><span id="review-status" class="pill"></span></p>
-            <section id="changes" class="view" aria-label="Changes">
+            <section id="changes" class="view" role="tabpanel" aria-labelledby="tab-changes" aria-label="Changes">
               <div id="diff-tools" class="view-toolbar" role="group" aria-label="Diff view" hidden>
                 <button id="expand-all" class="tool-button" type="button">
                   <svg class="icon" aria-hidden="true"><use href="#i-unfold" /></svg>Expand all
@@ -651,11 +578,113 @@
               <div id="file-list"></div>
               <div id="patch"></div>
             </section>
-            <section id="checks" class="view" aria-label="Checks" hidden></section>
-            <section id="approval" class="view" aria-label="Approval" hidden></section>
+            <section id="checks" class="view" role="tabpanel" aria-labelledby="tab-checks" aria-label="Checks" hidden></section>
+            <section id="approval" class="view" role="tabpanel" aria-labelledby="tab-approval" aria-label="Approval" hidden></section>
           </div>
         </section>
       </main>
+
+      <aside id="run-sidebar" class="sidebar" aria-label="Workspace history">
+        <div class="sidebar-top">
+          <button id="nav-back" class="icon-button" type="button" aria-label="Back" title="Back">
+            <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
+          </button>
+          <button id="nav-forward" class="icon-button" type="button" aria-label="Forward" title="Forward">
+            <svg class="icon" aria-hidden="true"><use href="#i-forward" /></svg>
+          </button>
+        </div>
+        <div class="sidebar-head">
+          <p id="project-name" class="project-name">DAX</p>
+          <button
+            id="filter-toggle"
+            class="icon-button"
+            type="button"
+            aria-controls="run-filters"
+            aria-expanded="false"
+            aria-label="Filter runs"
+            title="Filter runs"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>
+          </button>
+          <button
+            id="search-toggle"
+            class="icon-button"
+            type="button"
+            aria-controls="search-row"
+            aria-expanded="false"
+            aria-label="Search runs"
+            title="Search runs"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+          </button>
+        </div>
+        <div id="search-row" class="search" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+          <label class="visually-hidden" for="run-filter">Search runs</label>
+          <input id="run-filter" type="search" placeholder="Search runs" autocomplete="off" />
+          <kbd id="search-key" aria-hidden="true">⌘K</kbd>
+        </div>
+        <div class="sidebar-nav">
+          <button id="new-chat" class="nav-row new-chat" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg><span>New chat</span>
+          </button>
+          <button id="new-task" class="nav-row" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span>New task</span>
+          </button>
+          <button id="next-review" class="nav-row" type="button" hidden>
+            <span class="nav-dot" aria-hidden="true"></span><span>Next review</span
+            ><span id="review-count" class="badge"></span>
+          </button>
+        </div>
+        <nav class="workspace-sections" aria-label="Workspace sections">
+          <a class="nav-row" data-section="project" href="/review?section=project"
+            ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Projects</a
+          >
+          <a class="nav-row" data-section="plugins" href="/review?section=plugins"
+            ><svg class="icon" aria-hidden="true"><use href="#i-command" /></svg>Plugins</a
+          >
+          <a class="nav-row" data-section="governance" href="/review?section=governance"
+            ><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg>Governance</a
+          >
+          <a class="nav-row" data-section="account" href="/review?section=account"
+            ><svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>Account</a
+          >
+        </nav>
+        <div id="run-filters" class="filters" role="group" aria-label="Filter runs" hidden>
+          <button type="button" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" data-filter="attention" aria-pressed="false">Needs review</button>
+          <button type="button" data-filter="active" aria-pressed="false">Running</button>
+          <button type="button" data-filter="bad" aria-pressed="false">Failed</button>
+          <button type="button" data-filter="good" aria-pressed="false">Done</button>
+        </div>
+        <div class="sidebar-history">
+          <section class="sidebar-conversations" aria-labelledby="conversations-label">
+            <h2 id="conversations-label" class="history-label">Conversations</h2>
+            <p id="chat-list-status" class="history-status" role="status">Loading conversations…</p>
+            <nav id="chat-list" aria-label="Conversations">
+              <div class="skeleton-list" aria-hidden="true"><span></span><span></span></div>
+            </nav>
+          </section>
+          <h2 class="history-label">Governed worker runs</h2>
+          <p id="queue-status" class="queue-status" role="status">Loading runs…</p>
+          <nav id="run-list" aria-label="Run history">
+            <div class="skeleton-list" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+          </nav>
+        </div>
+        <div
+          id="sidebar-divider"
+          class="pane-divider"
+          role="separator"
+          tabindex="0"
+          aria-label="Resize sidebar"
+          aria-controls="run-sidebar"
+          aria-orientation="vertical"
+          aria-valuemin="220"
+          aria-valuemax="420"
+          aria-valuenow="272"
+          title="Drag to resize. Double-click to reset."
+        ></div>
+      </aside>
     </div>
     <p id="announcer" class="visually-hidden" role="status" aria-live="polite"></p>
     <div id="toast" class="toast" aria-hidden="true" hidden></div>

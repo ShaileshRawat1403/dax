@@ -9,6 +9,11 @@ export function riskLevel(value) {
   return riskOrder.includes(value) ? value : "medium"
 }
 
+/** Explicit risk value when present, or "unknown" when missing or unrecognized. */
+export function explicitRisk(value) {
+  return riskOrder.includes(value) ? value : "unknown"
+}
+
 /** The higher of two or more risk values. */
 export function highestRisk(...values) {
   return values.map(riskLevel).reduce((top, risk) => (riskOrder.indexOf(risk) > riskOrder.indexOf(top) ? risk : top))
@@ -92,6 +97,64 @@ export function pendingApprovals(run) {
 }
 
 /**
+ * Aggregates approval status across all recorded approvals on a run.
+ * Pending wins over decided items; denials win over approvals; "approved"
+ * applies only when every recorded approval is explicitly approved and none
+ * are missing or unknown.
+ */
+export function summarizeApprovals(run) {
+  const approvals = Array.isArray(run?.approvals) ? run.approvals : []
+  const total = approvals.length
+  let pendingCount = 0
+  let approvedCount = 0
+  let rejectedCount = 0
+  let unknownCount = 0
+  for (const item of approvals) {
+    const itemStatus = item?.status
+    if (itemStatus === "pending") pendingCount += 1
+    else if (itemStatus === "approved") approvedCount += 1
+    else if (itemStatus === "rejected" || itemStatus === "denied") rejectedCount += 1
+    else unknownCount += 1
+  }
+  const status = !total
+    ? undefined
+    : pendingCount > 0
+      ? "pending"
+      : rejectedCount > 0
+        ? "rejected"
+        : approvedCount === total && unknownCount === 0
+          ? "approved"
+          : "unknown"
+  const label =
+    status === "pending"
+      ? pendingCount > 1
+        ? `${pendingCount} approvals pending`
+        : approvedCount || rejectedCount || unknownCount
+          ? `Approval pending (${pendingCount} of ${total})`
+          : "Approval pending"
+      : status === "rejected"
+        ? rejectedCount > 1
+          ? `${rejectedCount} approvals denied`
+          : "Denied"
+        : status === "approved"
+          ? total > 1
+            ? `All ${total} approvals approved`
+            : "Approved"
+          : status === "unknown"
+            ? "Approval status unknown"
+            : undefined
+  return {
+    total,
+    pendingCount,
+    approvedCount,
+    rejectedCount,
+    unknownCount,
+    status,
+    label,
+  }
+}
+
+/**
  * The decision brief for one pending approval. Its weight follows the risk:
  * one line for a clean low-risk run, a short brief for medium risk, and
  * warnings first when risk is high, any check did not pass, or sandbox
@@ -103,6 +166,8 @@ export function pendingApprovals(run) {
  */
 export function decisionBrief(run, approval = pendingApprovals(run)[0]) {
   if (!approval || approval.status !== "pending") return undefined
+  const approvalRisk = explicitRisk(approval.risk)
+  const safeguardRisk = explicitRisk(run?.safeguards?.risk)
   const risk = highestRisk(approval.risk, run.safeguards?.risk)
   const checks = checkStanding(run.verification)
   const sandbox = Boolean(run.safeguards?.network)
@@ -122,6 +187,8 @@ export function decisionBrief(run, approval = pendingApprovals(run)[0]) {
   return {
     level,
     risk,
+    approvalRisk,
+    safeguardRisk,
     approvalId: approval.approvalId,
     title: approval.title,
     warnings,
@@ -335,8 +402,9 @@ export function runPhases(run) {
   const status = run?.status
   const checks = run?.verification?.checks ?? []
   const checksFailed = checks.some((check) => check.status === "failed")
-  const approval = run?.approvals?.find((item) => item.status !== "pending") ?? run?.approvals?.[0]
-  const denied = approval?.status === "rejected" || approval?.status === "denied"
+  const approvals = summarizeApprovals(run)
+  const denied = approvals.rejectedCount > 0
+  const pendingApproval = approvals.pendingCount > 0
   const started = seen.has("execution_started") || ["running", "waiting_approval", "completed"].includes(status)
   const executed =
     seen.has("verification_recorded") ||
@@ -352,13 +420,15 @@ export function runPhases(run) {
     executing: !started ? "upcoming" : executed ? "done" : terminal ? "failed" : "current",
     verifying: !executed
       ? "upcoming"
-      : status === "completed"
-        ? "done"
-        : terminal
-          ? checksFailed || denied || status === "failed" || status === "cancelled"
-            ? "failed"
-            : "done"
-          : "current",
+      : pendingApproval && status !== "failed" && status !== "cancelled"
+        ? "current"
+        : status === "completed" && !checksFailed && !denied && approvals.status !== "unknown"
+          ? "done"
+          : terminal
+            ? checksFailed || denied || approvals.status === "unknown" || status === "failed" || status === "cancelled"
+              ? "failed"
+              : "done"
+            : "current",
     complete: status === "completed" ? "done" : terminal ? "skipped" : "upcoming",
   }
   const current = phaseNames.find((name) => state[name] === "current" || state[name] === "failed")

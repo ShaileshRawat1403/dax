@@ -5,6 +5,7 @@ import {
   checkSummary,
   clampPane,
   createLatest,
+  defaultReviewView,
   diffTotals,
   eventLabels,
   formatClock,
@@ -20,9 +21,11 @@ import {
   paneSizes,
   paneStorage,
   plural,
+  projectDisplayName,
   readPaneWidths,
   rankCommands,
   reviewProjectUrl,
+  reviewViews,
   runSummary,
   splitPatch,
   statusLabel,
@@ -37,17 +40,20 @@ import { createChat } from "/review/chat.js"
 import {
   decisionBrief,
   decisionNotice,
-  riskLevel,
+  explicitRisk,
   isReviewEvent,
   parseTaskDraft,
   pendingApprovals,
   runPhases,
   safeguardItems,
+  summarizeApprovals,
   taskDraftKey,
   waitingRefreshDelay,
 } from "/review/governance.js"
 
 const byId = (id) => document.getElementById(id)
+const mainRegion = byId("main")
+if (mainRegion) mainRegion.tabIndex = -1
 const tabs = [...document.querySelectorAll("[data-view]")]
 addInspectorTab()
 
@@ -57,9 +63,12 @@ function addInspectorTab() {
   const scroll = document.querySelector(".review-scroll")
   if (!group || !scroll || document.getElementById("inspector")) return
   const button = document.createElement("button")
+  button.id = "tab-inspector"
   button.type = "button"
+  button.setAttribute("role", "tab")
   button.dataset.view = "inspector"
-  button.setAttribute("aria-pressed", "false")
+  button.setAttribute("aria-selected", "false")
+  button.tabIndex = -1
   button.setAttribute("aria-controls", "inspector")
   const key = document.createElement("kbd")
   key.className = "tab-key"
@@ -73,6 +82,8 @@ function addInspectorTab() {
   const section = document.createElement("section")
   section.id = "inspector"
   section.className = "view gov-inspector"
+  section.setAttribute("role", "tabpanel")
+  section.setAttribute("aria-labelledby", "tab-inspector")
   section.setAttribute("aria-label", "Inspector")
   section.hidden = true
   scroll.append(section)
@@ -96,6 +107,9 @@ let selectedRun
 let queueGroups = []
 let modelOptions
 let chosenView
+let currentView
+const selectedViews = new Map()
+let pendingRouteFocus = false
 let lastRunSnapshot
 let lastQueueSnapshot
 const openChecks = new Map()
@@ -134,11 +148,14 @@ function readRoute() {
   const requestedSection = params.get("section")
   const section = Object.hasOwn(sections, requestedSection) ? requestedSection : undefined
   const chatId = params.get("chat") || undefined
+  const requestedView = params.get("view")
+  const view = reviewViews.includes(requestedView) ? requestedView : undefined
   return {
     run,
     fresh,
     section,
     chatId,
+    view,
     skills: section === "plugins" && params.has("skills"),
     chatScreen: !run && !fresh && !section && !params.has("runs"),
   }
@@ -147,6 +164,36 @@ function readRoute() {
 function setTitle(base) {
   titleBase = base
   document.title = `${pendingCount ? `(${pendingCount}) ` : ""}${base}`
+  const heading = byId("page-title")
+  if (heading) {
+    const clean = String(base || "DAX workspace").replace(/\s*·\s*DAX$/, "").trim()
+    heading.textContent = clean || "DAX workspace"
+  }
+}
+
+function syncProjectContext(run) {
+  const repo = run?.repository || project?.repository || ""
+  const name = projectDisplayName(repo)
+  const repository = byId("repository")
+  if (repository) {
+    repository.textContent = name
+    repository.title = repo
+    repository.hidden = !name
+  }
+  for (const id of ["chat-project", "section-project"]) {
+    const badgeElement = byId(id)
+    if (!badgeElement) continue
+    const fallbackName = projectDisplayName(project?.repository || "")
+    badgeElement.textContent = fallbackName
+    badgeElement.title = project?.repository || ""
+    badgeElement.hidden = !fallbackName
+  }
+}
+
+function focusRouteTarget(target) {
+  if (!pendingRouteFocus || !target) return
+  pendingRouteFocus = false
+  target.focus({ preventScroll: true })
 }
 
 function toast(message) {
@@ -632,6 +679,7 @@ function renderApprovals(run) {
       ),
     )
   }
+  const safeguardRisk = explicitRisk(run.safeguards?.risk)
   for (const approval of run.approvals) {
     const card = node("div", undefined, "approval-card")
     card.dataset.tone = statusTone(approval.status)
@@ -639,15 +687,14 @@ function renderApprovals(run) {
     head.append(node("h3", approval.title || "Patch approval"), badge(approval.status))
     card.append(head)
     if (approval.reason) card.append(node("p", approval.reason, "hint"))
-    if (approval.risk && approval.risk !== "unknown") {
-      const level = riskLevel(approval.risk)
-      const risk = node("p", undefined, "approval-risk")
-      const label = node("span", `${level[0].toUpperCase()}${level.slice(1)} risk`, "gov-risk")
-      label.dataset.risk = level
-      risk.append(label)
-      card.append(risk)
-      if (approval.status === "pending") card.dataset.risk = level
+    const individualRisk = explicitRisk(approval.risk)
+    const risk = node("p", undefined, "approval-risk gov-risk-group")
+    risk.append(riskPill(individualRisk, "Approval risk"))
+    if (safeguardRisk !== "unknown" && safeguardRisk !== individualRisk) {
+      risk.append(riskPill(safeguardRisk, "Run safeguard risk"))
     }
+    card.append(risk)
+    if (approval.status === "pending" && individualRisk !== "unknown") card.dataset.risk = individualRisk
     if (approval.decidedAt || approval.decidedBy) {
       const decision = node("p", "Decided", "hint")
       if (approval.decidedBy) decision.append(` by ${approval.decidedBy}`)
@@ -676,12 +723,27 @@ function renderApprovals(run) {
 }
 
 function showView(view) {
+  currentView = view
   for (const tab of tabs) {
     const active = tab.dataset.view === view
-    tab.setAttribute("aria-pressed", String(active))
+    tab.setAttribute("aria-selected", String(active))
+    tab.tabIndex = active ? 0 : -1
     byId(tab.dataset.view).hidden = !active
   }
   if (view === "inspector" && selectedRun) loadInspector(selectedRun)
+}
+
+function selectReviewView(view) {
+  if (!reviewViews.includes(view)) return
+  chosenView = view
+  if (selectedRun?.runId) selectedViews.set(selectedRun.runId, view)
+  route.view = view
+  showView(view)
+  const url = new URL(location.href)
+  if (url.searchParams.get("view") !== view) {
+    url.searchParams.set("view", view)
+    history.replaceState(null, "", url.pathname + url.search)
+  }
 }
 
 /* ---------- Inspector ---------- */
@@ -957,7 +1019,7 @@ function renderDecisionBrief(run) {
   const title = node("h3", briefs.length > 1 ? `Your decisions (${briefs.length})` : "Your decision", "gov-brief-title")
   title.id = "gov-brief-title"
   head.append(title)
-  if (briefs.length === 1) head.append(riskPill(briefs[0].risk))
+  if (briefs.length === 1) head.append(briefRiskGroup(briefs[0]))
   section.append(head)
   for (const brief of briefs) {
     const block = briefs.length > 1 ? node("section", undefined, "gov-brief-item") : section
@@ -967,7 +1029,7 @@ function renderDecisionBrief(run) {
       const name = node("h4", brief.title || "Patch approval", "gov-brief-item-title")
       name.id = `gov-brief-${brief.approvalId}`
       block.setAttribute("aria-labelledby", name.id)
-      itemHead.append(name, riskPill(brief.risk), node("code", brief.approvalId, "gov-brief-id"))
+      itemHead.append(name, briefRiskGroup(brief), node("code", brief.approvalId, "gov-brief-id"))
       block.append(itemHead)
       section.append(block)
     }
@@ -976,10 +1038,27 @@ function renderDecisionBrief(run) {
   section.append(node("p", "The browser cannot approve or deny. Run the command in your terminal.", "gov-note"))
 }
 
-function riskPill(risk) {
-  const pill = node("span", `${risk[0].toUpperCase()}${risk.slice(1)} risk`, "gov-risk")
-  pill.dataset.risk = risk
+function riskPill(risk, prefix) {
+  const known = risk && risk !== "unknown"
+  const text = prefix
+    ? known
+      ? `${prefix}: ${risk[0].toUpperCase()}${risk.slice(1)}`
+      : `${prefix}: Unspecified`
+    : known
+      ? `${risk[0].toUpperCase()}${risk.slice(1)} risk`
+      : "Risk unspecified"
+  const pill = node("span", text, "gov-risk")
+  pill.dataset.risk = known ? risk : "unknown"
   return pill
+}
+
+function briefRiskGroup(brief) {
+  const group = node("span", undefined, "gov-risk-group")
+  group.append(riskPill(brief.approvalRisk, "Approval risk"))
+  if (brief.safeguardRisk && brief.safeguardRisk !== "unknown") {
+    group.append(riskPill(brief.safeguardRisk, "Run safeguard risk"))
+  }
+  return group
 }
 
 function renderBriefBody(block, brief) {
@@ -1038,7 +1117,7 @@ function renderRunState(run) {
   const mark = node("span", undefined, "state-mark")
   mark.setAttribute("aria-hidden", "true")
   const text = node("div", undefined, "state-text")
-  text.append(node("h2", summary.title))
+  text.append(node("h3", summary.title))
   const detail = run.currentStep ?? summary.detail
   if (detail) text.append(node("p", detail, "state-detail"))
   if (summary.code) text.append(node("p", summary.code, "state-code"))
@@ -1173,8 +1252,7 @@ function renderDiffCard(run) {
 }
 
 function openReview(view = "changes") {
-  chosenView = view
-  showView(view)
+  selectReviewView(view)
   if (wideScreen.matches) setReviewPanel({ hidden: false })
   else focusPane("review")
   tabs.find((tab) => tab.dataset.view === view)?.focus()
@@ -1317,9 +1395,7 @@ function renderRun(run) {
     byId("run-safeguards").open = false
   }
   setTitle(`${run.intent?.slice(0, 60) || "Worker run"} · DAX`)
-  const repository = byId("repository")
-  repository.title = run.repository || ""
-  repository.textContent = run.repository?.split(/[\\/]/).filter(Boolean).at(-1) || "Project"
+  syncProjectContext(run)
   byId("status").replaceWith(Object.assign(badge(run.status), { id: "status" }))
   const copyRunId = byId("copy-run-id")
   copyRunId.dataset.runId = run.runId
@@ -1346,13 +1422,17 @@ function renderRun(run) {
       : checks.total
         ? "good"
         : ""
-  const pendingApproval = run.approvals.some((approval) => approval.status === "pending")
+  const approvalSummary = summarizeApprovals(run)
+  const pendingApproval = approvalSummary.pendingCount > 0
   byId("approval-dot").hidden = !pendingApproval
   byId("review-pane-dot").hidden = !pendingApproval
-  const reviewStatus = run.approvals[0]?.status ?? (run.patch ? undefined : run.status)
-  const statusBadge = reviewStatus
-    ? badge(reviewStatus, reviewStatus === "pending" ? "Approval pending" : statusLabel(reviewStatus))
-    : node("span", "", "pill")
+  const reviewStatus = approvalSummary.status ?? (run.patch ? undefined : run.status)
+  const reviewStatusText = approvalSummary.status
+    ? approvalSummary.label
+    : reviewStatus
+      ? statusLabel(reviewStatus)
+      : ""
+  const statusBadge = reviewStatus ? badge(reviewStatus, reviewStatusText) : node("span", "", "pill")
   statusBadge.id = "review-status"
   statusBadge.hidden = !reviewStatus
   byId("review-status").replaceWith(statusBadge)
@@ -1362,7 +1442,15 @@ function renderRun(run) {
   renderChecks(run.verification)
   renderApprovals(run)
   reviewedRunId = run.runId
-  showView(chosenView ?? (checks.failed ? "checks" : "changes"))
+  const explicitView = route.view ?? selectedViews.get(run.runId) ?? (!runChanged ? chosenView : undefined)
+  const nextView = !runChanged
+    ? explicitView ?? currentView ?? defaultReviewView({ pendingApproval, checksFailed: Boolean(checks.failed) })
+    : defaultReviewView({
+        explicitView,
+        pendingApproval,
+        checksFailed: Boolean(checks.failed),
+      })
+  showView(nextView)
   setReviewVisible(true)
   globalThis.requestAnimationFrame(syncTitleToggle)
 }
@@ -1371,8 +1459,11 @@ function showNotice(message) {
   selectedRun = undefined
   lastRunSnapshot = undefined
   setReviewVisible(false)
+  setTitle("Notice · DAX")
+  syncProjectContext()
   setMode("notice")
   byId("notice").textContent = message
+  focusRouteTarget(byId("notice"))
 }
 
 function showSection(section) {
@@ -1382,13 +1473,17 @@ function showSection(section) {
   setMode("project")
   const info = sections[section]
   setTitle(info.title + " · DAX")
+  syncProjectContext()
   byId("project-title").textContent = info.title
   byId("section-summary").textContent = info.summary
   byId("section-status").hidden = !info.endpoint
   byId("section-status").textContent = info.endpoint ? "Loading…" : ""
   byId("project-body").replaceChildren(...(info.endpoint ? [skeleton(undefined, 3, "cards")] : []))
   byId("launch-workspace-link").hidden = section !== "project" || !new URLSearchParams(location.search).has("project")
-  if (!info.endpoint) renderGovernance()
+  if (!info.endpoint) {
+    renderGovernance()
+    focusRouteTarget(byId("project-title"))
+  }
 }
 
 const shortcuts = [
@@ -1414,25 +1509,26 @@ function projectCard(title, iconName) {
 
 function renderProjects({ current, projects }) {
   const body = byId("project-body")
-  for (const item of projects.sort(
-    (a, b) => Number(b.id === current) - Number(a.id === current) || b.updated - a.updated,
-  )) {
-    const name = item.name || item.repository.split(/[\\/]/).filter(Boolean).at(-1) || "Local workspace"
-    const card = projectCard(name, "folder")
-    const active = item.id === current
-    card.append(
-      badge(active ? "passed" : "skipped", active ? "Current workspace" : "Previously opened"),
-      node("p", item.repository, "project-path"),
-      node("p", item.git ? "Git repository" : "Local directory", "hint"),
-    )
-    if (active || item.git) {
-      const action = node("a", active ? "Open workspace" : "Switch project", "button")
-      action.href = active ? reviewProjectUrl("/review") : reviewProjectUrl("/review?section=project", item.id)
-      action.setAttribute("aria-label", (active ? "Open " : "Switch to ") + name)
-      card.append(action)
-    }
-    body.append(card)
-  }
+  const cards = projects
+    .sort((a, b) => Number(b.id === current) - Number(a.id === current) || b.updated - a.updated)
+    .map((item) => {
+      const name = item.name || projectDisplayName(item.repository, "Local workspace")
+      const card = projectCard(name, "folder")
+      const active = item.id === current
+      card.append(
+        badge(active ? "passed" : "skipped", active ? "Current workspace" : "Previously opened"),
+        node("p", item.repository, "project-path"),
+        node("p", item.git ? "Git repository" : "Local directory", "hint"),
+      )
+      if (active || item.git) {
+        const action = node("a", active ? "Open workspace" : "Switch project", "button")
+        action.href = active ? reviewProjectUrl("/review") : reviewProjectUrl("/review?section=project", item.id)
+        action.setAttribute("aria-label", (active ? "Open " : "Switch to ") + name)
+        card.append(action)
+      }
+      return card
+    })
+  body.replaceChildren(...(cards.length ? cards : [node("p", "No workspaces opened with DAX yet.", "empty-state")]))
 }
 
 const connectionLabels = {
@@ -2011,11 +2107,12 @@ function renderPlugins(data, { focusSkills }) {
     })
     skills.append(search, empty, ...entries.map(({ details }) => details))
   }
-  body.append(mcpCard(data), skills, overview)
+  body.replaceChildren(mcpCard(data), skills, overview)
   if (focusSkills) {
+    pendingRouteFocus = false
     const heading = skills.querySelector("h3")
     heading.tabIndex = -1
-    heading.focus()
+    heading.focus({ preventScroll: true })
   }
 }
 
@@ -2042,7 +2139,7 @@ function renderAccount({ access, operator, model }) {
   toggle.type = "button"
   toggle.addEventListener("click", () => byId("theme").click())
   appearance.append(toggle)
-  body.append(local, provider, appearance)
+  body.replaceChildren(local, provider, appearance)
 }
 
 function renderGovernance() {
@@ -2228,7 +2325,9 @@ function showStarter() {
   setReviewVisible(false)
   setMode("new")
   setTitle("New task · DAX")
+  syncProjectContext()
   applyTaskDraft()
+  focusRouteTarget(byId("starter-title"))
 }
 
 /**
@@ -2275,8 +2374,11 @@ function showChat() {
   selectedRun = undefined
   lastRunSnapshot = undefined
   setReviewVisible(false)
+  setTitle(route.chatId ? "Conversation · DAX" : "Chat · DAX")
+  syncProjectContext()
   setMode("chat")
   chat.open(route.chatId)
+  focusRouteTarget(byId("chat-title"))
 }
 
 /* ---------- Loading and navigation ---------- */
@@ -2354,14 +2456,23 @@ async function load({ background = false } = {}) {
         if (section === "plugins") renderPlugins(data, { focusSkills: wanted.skills })
         if (section === "account") renderAccount(data)
         status.hidden = true
+        if (!background) focusRouteTarget(byId("project-title"))
       } catch (error) {
         if (!request.isCurrent()) return
         if (section === "plugins" && error.status === 403) {
           // Show the controls this server would offer, disabled, so the reason is visible.
-          byId("project-body").append(mcpCard({ readOnly: true }))
+          byId("project-body").replaceChildren(mcpCard({ readOnly: true }))
           status.textContent = "Plugin inventory is available when the local server is authenticated."
-        } else status.textContent = error.message
-        if (wanted.skills) byId("project-title").focus()
+        } else {
+          byId("project-body").replaceChildren()
+          status.textContent = error.message
+        }
+        if (wanted.skills) {
+          pendingRouteFocus = false
+          byId("project-title").focus({ preventScroll: true })
+        } else if (!background) {
+          focusRouteTarget(byId("project-title"))
+        }
       }
       return
     }
@@ -2386,9 +2497,11 @@ async function load({ background = false } = {}) {
     if (!sameRun) {
       renderRun(run)
       for (const element of document.querySelectorAll(".conversation-scroll, .review-scroll")) element.scrollTop = 0
+      if (!background) focusRouteTarget(byId("intent"))
     } else if (snapshot !== lastRunSnapshot) {
       preservingPlace(() => renderRun(run))
     }
+    if (!background) pendingRouteFocus = false
     lastRunSnapshot = snapshot
     syncQueue()
   } catch (error) {
@@ -2482,11 +2595,13 @@ function navigate(search, { focusComposer = false, focusChat = false } = {}) {
   markCurrent()
   if (narrowScreen.matches) setRail(false)
   if (route.fresh) {
+    pendingRouteFocus = !focusComposer
     showStarter()
     if (focusComposer) (quickIntent.disabled ? byId("starter-title") : quickIntent).focus()
     load()
     return
   }
+  pendingRouteFocus = !(route.chatScreen && focusChat)
   focusPane("task")
   load()
   if (route.chatScreen && focusChat) chat.focus()
@@ -2501,7 +2616,8 @@ async function loadProject() {
   projectLoaded = true
   chat.setProject(project)
   syncComposer()
-  const name = project?.repository?.split(/[\\/]/).filter(Boolean).at(-1) ?? ""
+  const name = projectDisplayName(project?.repository)
+  syncProjectContext(selectedRun)
   const crumb = byId("project-name")
   crumb.textContent = name || "DAX"
   crumb.title = project?.repository ?? ""
@@ -3217,7 +3333,6 @@ for (const link of document.querySelectorAll(".workspace-sections a")) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     navigate("section=" + link.dataset.section)
-    byId("project-title").focus()
   })
 }
 for (const button of document.querySelectorAll("[data-filter]")) {
@@ -3298,7 +3413,7 @@ function setReviewPanel({
 byId("review-toggle").addEventListener("click", () => {
   const hide = workspace.dataset.reviewHidden === undefined
   setReviewPanel({ hidden: hide, wide: false })
-  if (!hide) tabs.find((tab) => tab.getAttribute("aria-pressed") === "true")?.focus()
+  if (!hide) tabs.find((tab) => tab.getAttribute("aria-selected") === "true")?.focus()
 })
 byId("review-close").addEventListener("click", () => {
   setReviewPanel({ hidden: true, wide: false })
@@ -3331,11 +3446,22 @@ byId("event-log").addEventListener("toggle", (event) => {
   eventLogOpen = event.currentTarget.open
 })
 for (const tab of tabs) {
-  tab.addEventListener("click", () => {
-    chosenView = tab.dataset.view
-    showView(chosenView)
-  })
+  tab.addEventListener("click", () => selectReviewView(tab.dataset.view))
 }
+document.querySelector(".review-bar .tabs")?.addEventListener("keydown", (event) => {
+  const current = tabs.indexOf(event.target.closest?.('[role="tab"]'))
+  if (current === -1) return
+  let next
+  if (event.key === "ArrowRight") next = (current + 1) % tabs.length
+  else if (event.key === "ArrowLeft") next = (current - 1 + tabs.length) % tabs.length
+  else if (event.key === "Home") next = 0
+  else if (event.key === "End") next = tabs.length - 1
+  if (next === undefined) return
+  event.preventDefault()
+  const target = tabs[next]
+  selectReviewView(target.dataset.view)
+  target.focus()
+})
 byId("run-filter").addEventListener("input", renderQueue)
 byId("run-filter").addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
@@ -3372,6 +3498,7 @@ for (const link of document.querySelectorAll("[data-composer-route]")) {
 byId("search-key").textContent = isMac ? "⌘K" : "Ctrl K"
 globalThis.addEventListener("popstate", () => {
   route = readRoute()
+  pendingRouteFocus = true
   load()
 })
 globalThis.addEventListener("resize", () => {
@@ -3394,7 +3521,6 @@ for (const link of workspaceMenu.querySelectorAll("[data-workspace-section]")) {
     event.preventDefault()
     workspaceMenu.hidePopover()
     navigate("section=" + link.dataset.workspaceSection)
-    byId("project-title").focus()
   })
 }
 byId("workspace-review-queue").addEventListener("click", () => {

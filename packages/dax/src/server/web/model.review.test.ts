@@ -535,3 +535,84 @@ test("check outcomes read plainly, with one check named in the singular", () => 
     "1 of 2 checks passed",
   )
 })
+
+test("milestones aggregate multi-approval states without inferring approval when missing", () => {
+  const mixedPending = {
+    ...reviewRun,
+    status: "waiting_approval",
+    approvals: [{ status: "approved" }, { status: "pending" }],
+    activity: [...reviewRun.activity, { eventType: "approval_resolved", occurredAt: at(7) }],
+  }
+  expect(model.milestones(mixedPending).find((step) => step.key === "review")).toMatchObject({
+    label: "Waiting for review",
+    state: "current",
+    detail: "Approve or deny in the DAX CLI",
+  })
+
+  const mixedRejected = {
+    ...reviewRun,
+    status: "failed",
+    approvals: [{ status: "approved" }, { status: "rejected" }],
+    activity: [...reviewRun.activity, { eventType: "approval_resolved", occurredAt: at(7) }],
+  }
+  expect(model.milestones(mixedRejected).find((step) => step.key === "review")).toMatchObject({
+    state: "failed",
+    detail: "Denied",
+  })
+
+  const resolvedWithoutDecision = {
+    ...reviewRun,
+    status: "completed",
+    approvals: [],
+    activity: [...reviewRun.activity, { eventType: "approval_resolved", occurredAt: at(7) }],
+  }
+  const missingReview = model.milestones(resolvedWithoutDecision).find((step) => step.key === "review")
+  expect(missingReview).toMatchObject({
+    state: "done",
+    detail: "Decision recorded",
+  })
+  expect(missingReview?.detail).not.toBe("Approved")
+
+  const unknownEntry = {
+    ...reviewRun,
+    status: "running",
+    approvals: [{ status: "approved" }, { status: undefined }],
+  }
+  expect(model.milestones(unknownEntry).find((step) => step.key === "review")).toMatchObject({
+    label: "Review status unknown",
+    state: "current",
+    detail: "Confirm approval outcome in the DAX CLI",
+  })
+
+  const allApproved = {
+    ...reviewRun,
+    status: "completed",
+    approvals: [{ status: "approved" }, { status: "approved" }],
+    activity: [...reviewRun.activity, { eventType: "approval_resolved", occurredAt: at(7) }],
+  }
+  expect(model.milestones(allApproved).find((step) => step.key === "review")).toMatchObject({
+    state: "done",
+    detail: "All 2 approved",
+  })
+})
+
+test("defaultReviewView prioritizes explicit selection, then pending approval, then failed checks", () => {
+  expect(model.defaultReviewView({ explicitView: "changes", pendingApproval: true, checksFailed: true })).toBe(
+    "changes",
+  )
+  expect(model.defaultReviewView({ explicitView: "inspector", pendingApproval: true, checksFailed: false })).toBe(
+    "inspector",
+  )
+  expect(model.defaultReviewView({ explicitView: "unknown", pendingApproval: true, checksFailed: false })).toBe(
+    "approval",
+  )
+  expect(model.defaultReviewView({ pendingApproval: false, checksFailed: true })).toBe("checks")
+  expect(model.defaultReviewView({ pendingApproval: false, checksFailed: false })).toBe("changes")
+})
+
+test("projectDisplayName extracts browser-safe repository basenames cleanly", () => {
+  expect(model.projectDisplayName("/Users/dev/Work/acme-payments-api")).toBe("acme-payments-api")
+  expect(model.projectDisplayName("C:\\Users\\builder\\repo\\")).toBe("repo")
+  expect(model.projectDisplayName("", "Fallback")).toBe("Fallback")
+  expect(model.projectDisplayName(undefined, "")).toBe("")
+})

@@ -46,3 +46,47 @@ test("reduced motion turns off every animation and transition", () => {
   // Dialog backdrops fade in, and are not covered by the universal selector.
   expect(block).toContain("::backdrop")
 })
+
+test("skip link, primary landmark, and document h1 precede sidebar headings in DOM order", () => {
+  const skipIndex = html.indexOf('class="skip-link"')
+  const mainIndex = html.indexOf('<main id="main"')
+  const titleIndex = html.indexOf('<h1 id="page-title"')
+  const sidebarIndex = html.indexOf('<aside id="run-sidebar"')
+  const sidebarHeadingIndex = html.indexOf('id="conversations-label"')
+
+  expect(skipIndex).toBeGreaterThan(-1)
+  expect(mainIndex).toBeGreaterThan(skipIndex)
+  expect(titleIndex).toBeGreaterThan(mainIndex)
+  expect(sidebarIndex).toBeGreaterThan(mainIndex)
+  expect(titleIndex).toBeLessThan(sidebarHeadingIndex)
+  expect(html.match(/<h1\b/g)).toHaveLength(1)
+
+  for (const id of ["page-title", "intent", "chat-title", "notice", "starter-title", "project-title"]) {
+    expect(html).toMatch(new RegExp(`id="${id}"[^>]*tabindex="-1"`))
+  }
+  expect(html).toContain('<h3>What’s on your mind?</h3>')
+  expect(html).not.toMatch(/id="template-toggle"[^>]*aria-haspopup="menu"/)
+})
+
+test("review tabs follow WAI-ARIA tablist, tab, and tabpanel semantics", () => {
+  expect(html).toMatch(/class="tabs"[^>]*role="tablist"/)
+  for (const [tabId, panelId] of [
+    ["tab-changes", "changes"],
+    ["tab-checks", "checks"],
+    ["tab-approval", "approval"],
+  ]) {
+    expect(html).toMatch(new RegExp(`id="${tabId}"[^>]*role="tab"[^>]*aria-selected=[^>]*aria-controls="${panelId}"`))
+    expect(html).toMatch(new RegExp(`id="${panelId}"[^>]*role="tabpanel"[^>]*aria-labelledby="${tabId}"`))
+  }
+  expect(css).toContain('.tabs button[aria-selected="true"]')
+})
+
+test("browser-safe project context pills exist across headers and repository is not hidden by CSS", () => {
+  for (const id of ["repository", "chat-project", "section-project"]) {
+    expect(html).toMatch(new RegExp(`id="${id}"[^>]*class="project-pill"`))
+  }
+  expect(css).not.toMatch(/#repository\s*\{[^}]*display:\s*none/)
+  expect(css).toContain(".project-pill[hidden]")
+  const mobile = css.slice(css.indexOf("@media (max-width: 759px)"))
+  expect(mobile).toMatch(/\.thread-head\s*\{[^}]*flex-wrap:\s*wrap/)
+})

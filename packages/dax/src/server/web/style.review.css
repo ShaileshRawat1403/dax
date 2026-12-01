@@ -140,6 +140,26 @@ kbd {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.skip-link {
+  position: fixed;
+  top: -120px;
+  left: 12px;
+  z-index: 1000;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--focus);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 550;
+  box-shadow: var(--shadow-pop);
+}
+.skip-link:focus {
+  top: 12px;
+}
+[tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
+}
 .icon-sprite {
   position: absolute;
   width: 0;
@@ -802,8 +822,30 @@ select:focus-visible {
   margin-right: 8px;
   white-space: nowrap;
 }
-#repository {
+.project-pill {
+  display: inline-block;
+  flex: 0 1 auto;
+  max-width: 180px;
+  height: 22px;
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-pill[hidden] {
   display: none;
+}
+.section-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 .conversation-scroll,
 .review-scroll {
@@ -861,7 +903,8 @@ select:focus-visible {
   border: 2px solid var(--text-2);
   background: transparent;
 }
-.starter h2 {
+.starter h2,
+.starter h3 {
   font-size: 36px;
   font-weight: 400;
   letter-spacing: -0.02em;
@@ -951,7 +994,8 @@ select:focus-visible {
 .state-card[data-tone="bad"] .state-mark {
   background: var(--bad);
 }
-.state-text h2 {
+.state-text h2,
+.state-text h3 {
   font-size: 15px;
   font-weight: 600;
 }
@@ -1392,7 +1436,7 @@ select:focus-visible {
   background: var(--hover);
   color: var(--text);
 }
-.tabs button[aria-pressed="true"] {
+.tabs button[aria-selected="true"] {
   background: var(--surface-2);
   color: var(--text);
   font-weight: 500;
@@ -2183,8 +2227,23 @@ button.file-row:hover {
     background: rgb(0 0 0 / 0.45);
   }
   .thread-head {
+    flex-wrap: wrap;
+    gap: 6px 12px;
     min-height: 48px;
-    padding: 8px 8px 8px 16px;
+    padding: 8px 12px 8px 16px;
+  }
+  .thread-title {
+    flex: 1 1 100%;
+  }
+  .thread-meta {
+    width: 100%;
+  }
+  .thread-meta .project-pill {
+    margin-right: auto;
+    max-width: 180px;
+  }
+  .chat-head .project-pill {
+    max-width: 120px;
   }
   .thread-meta .meta-item {
     display: none;
@@ -2205,7 +2264,8 @@ button.file-row:hover {
   .task-bar #quick-submit {
     min-height: 40px;
   }
-  .starter h2 {
+  .starter h2,
+  .starter h3 {
     font-size: 26px;
   }
   .starter-mark {
@@ -3119,7 +3179,7 @@ button.tray-chip[aria-expanded="true"] {
   .run-link[aria-current="page"],
   .composer-modes a[aria-current="page"],
   .segmented button[aria-pressed="true"],
-  .tabs button[aria-pressed="true"] {
+  .tabs button[aria-selected="true"] {
     border: 1px solid CanvasText;
   }
 }
@@ -3252,6 +3312,9 @@ button.tray-chip[aria-expanded="true"] {
 }
 .chat-head h2:focus-visible {
   outline-offset: 3px;
+}
+.chat-head .project-pill {
+  margin-left: auto;
 }
 .chat-empty {
   gap: 12px;
@@ -3494,8 +3557,15 @@ button.tray-chip[aria-expanded="true"] {
 }
 .gov-brief-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 10px;
+}
+.gov-risk-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 .gov-brief-title {
   font-size: 14px;
@@ -3507,6 +3577,10 @@ button.tray-chip[aria-expanded="true"] {
   background: var(--hover);
   color: var(--text-2);
   font-size: 12px;
+}
+.gov-risk[data-risk="unknown"] {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
 }
 .gov-risk[data-risk="low"] {
   background: var(--good-soft);
