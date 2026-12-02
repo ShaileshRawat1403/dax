@@ -48,15 +48,15 @@ DAX replaces free-running autonomy with **governed execution** — every action 
 
 ## One-Line Positioning
 
-**DAX is the governed execution workstation for AI-driven software work, giving teams approvals, replayability, and audit-grade control instead of black-box agent behavior.**
+**DAX is the governed personal development workstation for private builders and engineering teams running AI-assisted SDLC, giving operators approvals, replayability, and audit-grade control instead of black-box agent behavior.**
 
 ## Who It Is For
 
-| Role          | What DAX Gives You                                                                                      |
-| ------------- | ------------------------------------------------------------------------------------------------------- |
-| **Developer** | A terminal workstation that runs AI tasks with full transparency, approval gates, and replay            |
+| Role | What DAX Gives You |
+| --- | --- |
+| **Private builder / solo developer** | A personal development workstation that governs both native runs and external workers (`claude`, `codex`, `gemini`, `antigravity`) with approvals, diffs, and crash recovery |
 | **Tech lead** | A governance surface to review what the AI did, approve/deny risky actions, and audit execution history |
-| **Team**      | A shared contract that makes AI behavior predictable and reviewable                                     |
+| **Team** | A shared contract that makes AI behavior predictable and reviewable |
 
 ## The RAO Model
 
@@ -134,19 +134,15 @@ graph TB
 
 ## Where DAX Is Heading
 
-The product direction is becoming clearer:
-
-- **`1.0.12`** hardens mode truthfulness, provider-neutral reflection, and real operator controls so the workstation feels more stable and less decorative in live use.
-- **`1.1.x`** deepens approvals and shared operator workflows.
-- **`1.2.x`** ships governed external coding workers (disposable checkouts, verification receipts, OS isolation).
-- **`1.3.0` (current)** ships worker egress confinement and secret masking.
-
-> These versions are illustrative of the shipped path; the canonical release
-> roadmap is superseded (see ROADMAP.md).
+Historical release milestones (`1.0.12` through `1.3.0`) shipped mode stability,
+governed external workers, and cooperative egress confinement. Current release
+status (`2.0.1`), active stabilization candidates, and planned items (including
+S3 hardening, ARM64 sidecars, PocketFabric deployment, and persistent personal
+assistant exploration) are tracked in [DAX Status](../DAX_STATUS.md).
 
 ## Next Steps
 
 - **New to DAX?** Read [DAX In Simple Words](./DAX_IN_SIMPLE_WORDS.md) for analogies and a plain-language walkthrough.
 - **Ready to try it?** Read [Quickstart](./QUICKSTART.md) to install and run your first workflow.
-- **Want the product framing?** Read [Positioning](./POSITIONING.md) and [Roadmap](./ROADMAP.md).
+- **Want the product framing?** Read [Positioning](./POSITIONING.md) and [DAX Status](../DAX_STATUS.md).
 - **Want to understand the internals?** Read [How DAX Works](../architecture/HOW_DAX_WORKS.md).

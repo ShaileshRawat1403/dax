@@ -21,11 +21,21 @@ This file is the Claude Code entry point for this repository. The canonical rule
 | Surface | Path |
 |---|---|
 | Canonical agent rules | [AGENTS.md](./AGENTS.md) |
+| Project status ledger | [docs/DAX_STATUS.md](./docs/DAX_STATUS.md) |
+| Task-oriented context index | [docs/CONTEXT_INDEX.md](./docs/CONTEXT_INDEX.md) |
+| Consolidated risk register | [docs/RISKS_AND_OPEN_DECISIONS.md](./docs/RISKS_AND_OPEN_DECISIONS.md) |
+| Multi-agent & Tier-2 SOP | [docs/MULTI_AGENT_SOP.md](./docs/MULTI_AGENT_SOP.md) |
+| Stack operating model | [docs/STACK_OPERATING_MODEL.md](./docs/STACK_OPERATING_MODEL.md) |
 | Skill output contract | [docs/skills/OUTPUT_CONTRACT.md](./docs/skills/OUTPUT_CONTRACT.md) |
 | Skills (committed) | [skills/](./skills/) |
 | Release readiness playbook | [docs/product/release-readiness.md](./docs/product/release-readiness.md) |
-| Stack operating model | [docs/STACK_OPERATING_MODEL.md](./docs/STACK_OPERATING_MODEL.md) |
 | Git pre-commit hook | [.githooks/pre-commit](./.githooks/pre-commit) (opt-in via `git config core.hooksPath .githooks`) |
+
+## Task startup discipline
+
+- Load context selectively using [docs/CONTEXT_INDEX.md](./docs/CONTEXT_INDEX.md) rather than reading the entire documentation corpus.
+- Inspect the relevant implementation and tests on the target branch before making or reviewing changes; never treat documentation or historical receipts as proof of current code state.
+- When updating status, architecture, risks, or release claims, follow the maintenance contract in [docs/CONTEXT_INDEX.md](./docs/CONTEXT_INDEX.md#3-knowledge-maintenance-contract).
 
 ## On the local Claude Code hook
 

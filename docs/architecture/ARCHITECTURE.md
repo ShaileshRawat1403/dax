@@ -15,10 +15,14 @@ last_reviewed: 2026-08-19
 
 ## Product Principle
 
-DAX is the execution control plane for AI-assisted SDLC.
+DAX is the execution control plane for AI-assisted SDLC and is evolving as a
+**personal development workstation for private builders** running both native and
+governed external coding agents under deterministic runtime contracts.
 
-In the wider `MYAIAGENTS` workspace, DAX is the execution layer.
-`workspace-mcp` is the kernel/policy contract owned outside this repo, and Soothsayer is the multi-user platform layer that may integrate DAX and MCP as clients.
+In the wider stack, DAX is the standalone governed coding runtime and execution
+authority, `workspace-mcp` is the external shared policy/capability kernel,
+Picobot provides lightweight ingress, and Soothsayer is the multi-user operator
+plane (see [Stack Operating Model](../STACK_OPERATING_MODEL.md)).
 
 Core contract (RAO):
 
@@ -28,33 +32,38 @@ Core contract (RAO):
 
 ## Execution Model
 
-DAX uses an **Event-Driven Lifecycle & Projection Model**. 
+DAX uses a single-implementation **Event-Driven Lifecycle & Projection Model**
+(`packages/dax/src/state/run-lifecycle.ts`).
 
-The system of record is an immutable stream of **RunEvents**. The workstation (TUI) consumes a **ProjectedRun** derived from this stream, ensuring that the UI is always a reflection of the canonical execution trace.
+The system of record is an immutable stream of **RunEvents**. Operator surfaces
+(TUI, CLI, `/review` Web workspace, and external SDK consumers) consume
+projections derived from this stream rather than inventing run state.
+`RunGateway.createRun` (`packages/dax/src/server/run-gateway.ts`) routes new
+runs through canonical `RunFactory` / `createReviewedRun` paths and refuses
+silent legacy downgrade unless `metadata.allowLegacyFallback` is explicitly set;
+`packages/dax/src/runtime/compat/*` retains bounded compatibility adapters for
+reconciliation and historical replay.
 
 See [DAX Event-Driven Lifecycle & Projection Model](./DAX_EVENT_DRIVEN_LIFECYCLE.md) for the definitive technical guide.
 
 ## System Layers
 
-1. Interface Layer (CLI/TUI)
-   - Accepts user requests.
-   - Renders **Projected workstation views** (narrative, diffs, interventions).
-2. Session Runtime
-   - Emits canonical **RunEvents** during execution.
-   - Manages model selection and tool orchestration.
-3. Governance Layer (RAO)
-   - Evaluates permission policy and emits **approval.requested** events.
-   - Manages intervention surfaces for operational pauses.
-4. Projection Layer
-   - Transforms raw event streams into high-signal workstation models.
-   - Derives speculative previews and operational narrative.
-5. Tool Layer
-   - Implements structured actions (read/write/shell/etc).
-   - Integrates with the event stream via execution results.
-6. Storage Layer
-   - Event log (immutable spine).
-   - Session snapshots (optimized replay).
-   - Auth and project state.
+1. Interface Layer (CLI / `@opentui/solid` TUI / embedded `/review` Web workspace / SDK v2)
+   - Accepts user requests and presents **Projected workstation views** (narrative, diffs, interventions).
+   - TUI communicates via Bun Worker RPC and `@dax-ai/sdk/v2`; `/review` uses embedded plain ES modules over Hono routes (`packages/dax/src/server/web/review.ts`).
+2. HTTP Server & Run Gateway (`packages/dax/src/server/`)
+   - Enforces `transportSecurity`, `privilegedMutation`, directory boundaries, and `RunGateway` orchestration across `/runs`, `/session`, `/review`, `/mcp`, `/provider`, and optional flag-gated FastMCP `/substrate`.
+3. Session Runtime & Governed Workers (`packages/dax/src/session/`, `execution/`, `workflows/`, `worker/`)
+   - Emits canonical **RunEvents**, compiles immutable `ExecutionContract`s, and confines external workers (`claude`, `codex`, `gemini`, `antigravity`) inside disposable git checkouts, OS sandboxes (`seatbelt` / `bwrap`, native Windows fail-closed), and cooperative host-allowlist egress proxies.
+4. Governance Layer (RAO, `packages/dax/src/governance/`, `approval/`, `project/trust.ts`)
+   - Evaluates permission policy, manages canonical `Approval` objects, enforces project trust for local MCP/plugins/tools, and emits `approval_requested` / `approval_resolved` events.
+5. Projection & Deterministic Rust Layer (`packages/dax/src/server/run-projections.ts`, `crates/`)
+   - Transforms raw event streams into high-signal operator models and speculative previews.
+   - Five Rust sidecar binaries (`dax-core`, `dax-policy`, `dax-audit`, `dax-ledger`, `dax-indexer`) communicate via JSON over stdio (`packages/dax/src/rust/resolve-binary.ts`); see [Rust Core Boundary](./RUST_CORE_BOUNDARY.md) for per-sidecar integration and availability.
+6. Tool, MCP & Extension Layer (`packages/dax/src/tool/`, `mcp/`, `plugin/`, `skill/`)
+   - Implements built-in tools, local/remote MCP servers, plugin hooks, and committed skill packs.
+7. Storage Layer (`packages/dax/src/storage/`, `state/events/`, `pm/`)
+   - Event log (immutable spine), project-scoped JSON stores, and auth/project state under XDG directories (`Global.Path`).
 
 ## Execution Flow
 
@@ -99,17 +108,25 @@ DAX intentionally enforces this split to avoid token-type mismatch.
 ## Module Map
 
 - `packages/dax/src/session/*`
-- `packages/dax/src/provider/*`
-- `packages/dax/src/cli/cmd/*`
-- `packages/dax/src/cli/cmd/tui/*`
-- `packages/dax/src/tool/*`
-- `packages/dax/src/project/*`
-- `packages/dax/src/auth/*`
+- `packages/dax/src/state/*` & `packages/dax/src/state/events/*`
+- `packages/dax/src/execution/*` & `packages/dax/src/workflows/*`
+- `packages/dax/src/worker/*`
+- `packages/dax/src/server/*` & `packages/dax/src/server/web/*`
+- `packages/dax/src/governance/*`, `packages/dax/src/approval/*`, `packages/dax/src/capability/*`
+- `packages/dax/src/provider/*`, `packages/dax/src/auth/*`, `packages/dax/src/mcp/*`
+- `packages/dax/src/cli/cmd/*` & `packages/dax/src/cli/cmd/tui/*`
+- `packages/dax/src/tool/*` & `packages/dax/src/project/*`
+- `packages/dax/src/rust/*` & `crates/dax-{core,policy,audit,ledger,indexer}*`
 
 ## Repo Boundary
 
-The canonical shipped DAX product lives in `packages/dax`.
-Older root-level scaffold paths (`cli/`, `core/`, `tui/`) were removed during the DAX overhaul; only `script/build.ts` remains at the root as a legacy build helper. The source of truth for new work is `packages/dax/src/**`.
+The canonical shipped DAX product lives in `packages/dax`, built via
+`packages/dax/script/build.ts` (`bun run build`). Older root-level directories
+(`cli/`, `core/`, `tui/`) were removed during the DAX overhaul and their absence
+is enforced by `script/guard-legacy.ts`. Root `script/build.ts` remains as a
+stale helper referencing the removed `cli/index.ts`, and `packages/dax/bin/opencode`
+is an undeclared legacy shim. The source of truth for new product work is
+`packages/dax/src/**`.
 
 ## Non-Goals
 

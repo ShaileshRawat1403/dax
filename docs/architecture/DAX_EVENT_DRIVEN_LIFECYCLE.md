@@ -21,23 +21,24 @@ In this model, the system of record is an immutable sequence of **RunEvents**. T
 
 ## 2. The Core Pipeline
 
-1. **Emission**: The DAX Runtime (and legacy adapters) emit strongly-typed `RunEvent` objects to a durable store.
-2. **Snapshotting**: Periodic `RunSnapshot` objects capture the summary state to optimize replay.
-3. **Projection**: The Projection Layer (`run-projections.ts`) transforms the event stream into high-signal workstation views.
-4. **Consumption**: The Workstation (TUI) renders the projection, ensuring high situational awareness for the operator.
+1. **Emission**: The single-implementation `RunLifecycle` (`packages/dax/src/state/run-lifecycle.ts`) and `state/events/event-transitions.ts` append typed `RunEvent` records to the event store (`state/events/run-event-store.ts`). `RunGateway.createRun` refuses silent legacy downgrade unless `metadata.allowLegacyFallback` is explicitly requested; `runtime/compat/*` (`lifecycle-reconciler`, `permission-adapter`, `session-adapter`) remains bounded to compatibility reconciliation and historical replay.
+2. **Snapshotting & Projection**: `run-reducer.ts` projects `CanonicalRunState` from the event log, and `run-projections.ts` / `run-inspector-projection.ts` transform state + events into workstation views (`RunSnapshotV1`, narrative, interventions, proposed changes).
+3. **Consumption**: TUI (`@dax-ai/sdk/v2`), CLI, and `/review` Web surfaces render these projections without mutating canonical state directly.
 
-## 3. Canonical Event Language
+## 3. Canonical Run States & Reducer Transitions (`SOURCE_VERIFIED`)
 
-The lifecycle is defined by a set of strictly discriminated events:
+Internal `RunState` statuses (`packages/dax/src/state/run-state.ts`, `LEGAL_TRANSITIONS`) are:
+`created → compiled → queued → running ↔ waiting_approval → {completed, failed, cancelled}` (note `RunContract` external `RunStatus` omits `compiled`).
 
-- `run.created` / `run.started` / `run.completed` / `run.failed`: High-level session boundaries.
-- `intent.created`: Captures the operator's goal and target.
-- `plan.compiled`: Records the strategy and task graph.
-- `step.proposed` / `step.started` / `step.completed` / `step.failed`: Granular execution tracking.
-- `approval.requested` / `approval.resolved`: Governance gates.
-- `artifact.created`: Evidence production.
-- `audit.posture_updated`: Trust and policy findings.
-- `intervention.required` / `intervention.resolved`: Operational pauses for ambiguity or recovery.
+Key reducer rules in `packages/dax/src/state/events/run-reducer.ts`:
+
+- **Projection / summary labels vs. internal event types:** Operator projections expose dot-style labels (`run.created`, `approval.requested`, `approval.resolved`, `audit.posture_updated`), while the persisted event store (`run-event-types.ts`) writes snake-case `RunEventType` variants (`execution_queued`, `workflow_started`, `execution_started`, `approval_requested`, `approval_resolved`, `approval_denied`, `verification_recorded`, `workflow_completed`, `run_failed`, etc.).
+- **Approval transitions (`run-reducer.ts:1839-1992,2156-2167`):**
+  - `approval_requested` moves `running` (or `queued` for grant-review entries) to `waiting_approval` and appends to `pendingApprovalIds`.
+  - `approval_resolved` (`decision: "approved" | "rejected" | "expired" | "cancelled"`) clears the approval record; when `pendingApprovalIds` empties, unstarted grant-review runs return to `queued` and other non-terminal runs transition back to `running`.
+  - `approval_denied` transitions a non-terminal run directly to terminal `failed` with `error.code = "approval_rejected"`.
+- **Completion gates (`run-lifecycle.ts`, `run-reducer.ts`):** Completing a run refuses pending approvals, missing verification when mutation occurred, unbound/open compaction attempts, unsettled assistant messages, missing prompt/context provenance, and failed `assertCompletionProof` checks under `enforce` mode or `requirePassingCompletionProof`.
+- **Authority vs. Observation:** `RunLifecycle`, `RunEventStore`, `ApprovalTransitions`, and `approval-snapshot.ts` possess execution/evidence authority; `run-projections.ts`, `run-inspector-projection.ts`, `/review` UI, and external worker stdout/result text are observational only.
 
 ## 4. The Projection Layer
 

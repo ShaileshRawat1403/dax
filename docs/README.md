@@ -130,7 +130,12 @@ Detailed specifications for the key surfaces of the DAX workstation.
 
 ## Contributor / Current Merge Target
 
-Use the contributor guides when you are changing DAX itself, extending its workflows, or preparing the current merge target for release.
+Use these entry points when inspecting, reviewing, or changing DAX itself:
+
+- [**DAX Status Ledger**](./DAX_STATUS.md) — published release baseline (`v2.0.1`), active branch checkpoints, and stabilization status.
+- [**Task-Oriented Context Index**](./CONTEXT_INDEX.md) — selective reading paths and lightweight knowledge maintenance contract.
+- [**Consolidated Risks & Open Decisions**](./RISKS_AND_OPEN_DECISIONS.md) — open governance defects (`G01`–`G07`), verification gaps, and backlog decisions.
+- [**Contributor Start Here**](./product/contributor-start-here.md) — workspace setup and repository conventions.
 
 ## Community & Support
 

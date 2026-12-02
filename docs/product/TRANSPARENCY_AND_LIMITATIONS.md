@@ -139,18 +139,27 @@ universal host-security boundary. An approved action can still:
 The `dax worker run` path adds a narrower OS isolation boundary: macOS
 Seatbelt or Linux bubblewrap confines worker writes to a disposable checkout,
 and DAX verification runs with network denied. This does **not** mean the
-entire DAX process is sandboxed. In the current v1.3.0 release:
+entire DAX process is sandboxed. Since `v1.3.0` (including published `v2.0.1`
+and current development branches):
 
-- Windows external workers are unavailable and fail closed.
+- Windows external workers are unavailable and fail closed (WSL2 Linux is the supported path on Windows hosts).
 - worker network egress is confined to a provider host allowlist by default,
-  enforced by a forward proxy (`worker/egress-allowlist.ts`,
-  `worker/egress-proxy.ts`); operators can widen it (`--allow-egress`) or opt
-  out (`--no-egress-filter`).
+  enforced by a **cooperative forward proxy** (`worker/egress-allowlist.ts`,
+  `worker/egress-proxy.ts`) rather than a kernel packet filter; operators can
+  widen it (`--allow-egress`) or opt out (`--no-egress-filter`).
 - the worker profile permits host reads required by coding agents, and secrets
   in readable files are masked where the sandbox can reach them; readable-file
   secrets remain part of the host threat model.
 - a successful provider probe proves that the local isolation mechanism can
   apply its policy; it does not prove the external agent is correct.
+- **Session & Web security qualification boundaries:** Branch-local protections
+  (such as `G08` worker-approval scoping on `feat/s2-worker-reconciliation`)
+  remain candidate implementations until independently accepted; synthetic,
+  missing, and ambiguous session IDs plus non-approval read/AGY routes require
+  dedicated verification. In the `/review` Web UI, safe DOM construction and
+  `script-src 'self'` CSP reduce injection risk, but do **not** replace
+  comprehensive XSS verification. Also note that `v2.0.1` release archives
+  bundle Rust sidecars only in `dax-linux-x64.tar.gz` (see [DAX Status](../DAX_STATUS.md)).
 
 Use a container or VM as an additional boundary for untrusted repositories,
 secrets-heavy hosts, or stronger tenant isolation.
@@ -209,6 +218,6 @@ DAX never hard-crashes due to missing optional services. It logs the fallback an
 
 If you encounter behavior that contradicts this document:
 
-1. Open an issue at [github.com/ShaileshRawat1403/dax-tui/issues](https://github.com/ShaileshRawat1403/dax-tui/issues)
+1. Open an issue at [github.com/ShaileshRawat1403/dax/issues](https://github.com/ShaileshRawat1403/dax/issues)
 2. Include the run ID, terminal reason, and relevant logs
 3. Tag it with `transparency` or `limitation`

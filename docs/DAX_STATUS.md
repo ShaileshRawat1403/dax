@@ -1,5 +1,36 @@
 # DAX current ownership and release work
 
+## Consolidation checkpoint & stabilization status — 2026-12-02
+
+### Current product direction
+
+DAX remains the standalone governed coding runtime and execution authority
+(`DAX = core runtime`, `Picobot = ingress`, `Soothsayer = operator plane`;
+see [Stack Operating Model](./STACK_OPERATING_MODEL.md) and
+[Product Doctrine](./dax/product-doctrine.md)). Its intended product evolution
+is as a **personal development workstation for private builders** using
+AI-assisted SDLC (`Intent → ExecutionContract → RunState → Verification → Approval`),
+combining native and external coding workers under deterministic runtime contracts.
+Persistent personal-assistant expansion and PocketFabric deployment remain
+**planned work** (no production runtime or deployment artifacts exist in tree).
+
+### Branch, release, and capability posture
+
+| Track / Surface | Branch & Inspected SHA | Status & Evidence Classification | Key Caveats & Validation Boundary |
+|---|---|---|---|
+| **Last published release** | Tag `v2.0.1` (`fe911e57415dcfa9d101bd2584b28d2ea3c84694`, `2026-10-08`) | **Released** (`HISTORICAL_VALIDATION`) | Published evidence in [release-2.0.1](./tooling/evidence/release-2.0.1/published/README.md) & [release-2.0.1.md](./product/release-2.0.1.md). Per `publication.json`, only `dax-linux-x64.tar.gz` bundles all 5 Rust sidecars (`dax-darwin-arm64`, `dax-linux-arm64*`, `dax-darwin-x64*`, and `dax-windows-x64*` ship `dax`/`dax.exe` only). |
+| **Mainline** | `origin/main` (`cca17590d3df7b3dd50d0bb4b4321eedb0376d6f`, `2026-11-30`) | **Mainline baseline** (`SOURCE_VERIFIED`) | Incorporates `feat/web-governance`. Note: canonical checkout has no local `main` branch; use `origin/main`. |
+| **Stabilization baseline (S0/S1)** | `integration/stabilization-2026-11` (`78f863cea87a0b58a5392557974b1612999889d2`, `2026-11-30`) | **Stabilized baseline** (`HISTORICAL_VALIDATION` at `40d29303`) | Consolidated `docs/handoffs-2026-11-30` (`71e79f6f`) and `feat/web-polish` (`40d29303`), plus [S0/S1 receipt](./handoffs/stabilization-s0-s1-receipt.md) & [S2 continuation handoff](./handoffs/s2-continuation-handoff.md). Note `.github/workflows/ci.yml` omits `integration/**` push triggers. |
+| **S2 worker reconciliation** | `feat/s2-worker-reconciliation` (`0a50c439ca34e430c8e6d4bdd7b1a09d5b2e98c0`, CI code SHA `79b5b22f43ff3f68ba4f0d2d1f7263d01ff9162c`) | **Implemented on branch; pending Tier-2 acceptance** (`HISTORICAL_VALIDATION` / `UNVERIFIED` independently) | Reconciles `origin/feat/worker-branch-discovery` (`9c39bf77`), fixes Windows 8.3/POSIX/PID probing (`b006c770`, `79b5b22f`), reports 3-OS CI pass (run `46508943623`), and implements **G08** worker-approval scoping (`281610f9`). **G08** protections are branch-local and self-reported — not yet independently accepted security guarantees; synthetic/missing session IDs and non-approval `routes/run.ts` paths require verification. Branch-local receipt: `docs/handoffs/stabilization-s2-receipt.md` (on `feat/s2-worker-reconciliation` @ `0a50c439`, not on `78f863ce`). |
+| **UX01 Web refinement** | `feat/ux01-experience` (`bae2e2e3`, unpushed local worktree) | **Implemented on branch; pending Tier-2 review** (`SOURCE_VERIFIED` commits + `DOCUMENTED` receipt) | Completes UX01-A..E (`36295c11`..`bae2e2e3`). **0 file overlap** with S2 (`78f863ce` base), but authenticated `POST /review/runs` launch hit HTTP 401 in sandboxed browser checks, `inspector.review.ts` evidence flags remain hardcoded/deferred, and safe DOM + `script-src 'self'` CSP do not constitute comprehensive XSS verification. Branch-local handoff: `docs/handoffs/ux01-web-refinement.md` (on `feat/ux01-experience` @ `bae2e2e3`, not on `78f863ce`). |
+| **S3 governance hardening & deployment backlog** | `G01`–`G07`, ARM64 sidecars, container runtime, PocketFabric | **Open / Planned** (`SOURCE_VERIFIED` open defects / `PLANNED` roadmap) | `G01` (cross-process approval settlement), `G02`/`G07` (MCP fingerprint & remote CRUD trust bypass), `G03`/`G04`/`G06` (Web & SSE redaction), `G05` (OAuth part 2 / PTY `dax attach`), `ApprovalStore` locking, ARM64 Rust sidecars, Docker/Railway decision, and PocketFabric restricted profile. See [Consolidated Risks & Open Decisions](./RISKS_AND_OPEN_DECISIONS.md). |
+
+### Historical records below
+
+Sections below (`2026-10-08` and earlier) are preserved unchanged as historical release, ownership, and conformance records.
+
+---
+
 ## Published and installed 2.0.1 — 2026-10-08
 
 [DAX 2.0.1](https://github.com/ShaileshRawat1403/dax/releases/tag/v2.0.1) is

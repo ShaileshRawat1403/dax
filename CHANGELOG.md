@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No additional changes recorded.
+No released changes since `v2.0.1`. Post-`v2.0.1` stabilization and Web refinement
+work resides on unmerged branches (`integration/stabilization-2026-11`,
+`feat/s2-worker-reconciliation`, `feat/ux01-experience`) pending independent
+Tier-2 acceptance and release qualification. See [DAX Status](./docs/DAX_STATUS.md).
 
 ## [2.0.1] - 2026-10-08
 

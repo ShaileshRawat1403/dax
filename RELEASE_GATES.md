@@ -1,5 +1,16 @@
 # DAX Release Gates and Non-Goals
 
+> **Historical record notice (2026-12-02):** This file preserves the historical
+> `v1.2.0` release-gate checklist and operational snapshot. It is **superseded**
+> for released state by [DAX Status](./docs/DAX_STATUS.md),
+> [v2.0.1 release notes](./docs/product/release-2.0.1.md), and
+> [v2.0.1 publication evidence](./docs/tooling/evidence/release-2.0.1/published/README.md).
+> In particular, the `1,455` / `79` test counts and the "full network access;
+> hostname allowlisting is future hardening" limit below are historical `v1.2.0`
+> statements superseded by later releases (`egress-proxy.ts` shipped in `v1.3.0`,
+> and `v2.0.1` published at `fe911e57`). Unreleased branch work (`integration/stabilization-2026-11`,
+> `feat/s2-worker-reconciliation`, `feat/ux01-experience`) has not shipped.
+
 ## Candidate
 
 `v1.2.0` ships governed external coding workers without expanding DAX into another general-purpose coding agent.

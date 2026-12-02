@@ -20,6 +20,11 @@ The current adapter supersedes its early invocation flags: explicit model select
 `--mode accept-edits`, JSON terminal validation, and bounded process lifetime remain
 authoritative. These probes are not release validation for the current binary.
 
+> **2026-12-02 Adapter Alignment Note (`SOURCE_VERIFIED`):**
+> - The historical Section 8 text below cites `--dangerously-skip-permissions`; the current adapter (`packages/dax/src/worker/worker-adapter.ts`) supersedes this with `--mode accept-edits` and explicit test assertions forbid the legacy flag.
+> - Section 8 below lists 7 observed hosts including `accounts.google.com`; `packages/dax/src/worker/egress-allowlist.ts` enforces 6 hosts and omits `accounts.google.com`.
+> - `worker-adapter.ts` includes `GEMINI_API_KEY`, `GOOGLE_API_KEY`, and `GOOGLE_CLOUD_PROJECT` in the `antigravity` `envAllowlist` alongside XPC vars even though `authLane` is declared as stored Antigravity OAuth; whether ambient API keys can route `agy` away from OAuth remains **unverified** (`UNVERIFIED`).
+
 ## Verdict
 
 The Task B Phase 1 premise is **CONFIRMED**, and the Antigravity CLI (`agy`) is a viable replacement path for the `gemini` provider on this machine.

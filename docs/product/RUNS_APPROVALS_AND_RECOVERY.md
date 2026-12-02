@@ -19,9 +19,13 @@ last_reviewed: 2026-08-19
 > `workflow_signed_off`, `workflow_rejected`, `workflow_expired`,
 > `workflow_cancelled`, `execution_error`, `permission_denied`, `timeout`,
 > `contract_mutation`). `server/run-contract.ts:15-26` declares the same enum
-> independently. An approval denial settles the run as `failed` with reason
-> `approval_rejected` (run-reducer.ts:348-360), not `cancelled`; operator
-> cancellation maps to `workflow_cancelled`.
+> independently. In `packages/dax/src/state/events/run-reducer.ts`,
+> `approval_denied` (`:2156-2167`) settles a non-terminal run as `failed` with
+> error code `approval_rejected` (not `cancelled`), whereas `approval_resolved`
+> (`:1913-1992`) with decision `approved | rejected | expired | cancelled`
+> clears the pending approval and returns a non-terminal run to `running` (or
+> `queued` for unstarted grant-review runs) once no pending approvals remain;
+> operator cancellation maps to `workflow_cancelled`.
 
 A practical guide to the core objects you'll encounter when using DAX.
 
@@ -119,13 +123,15 @@ graph TB
     Preview --> Decision{Your decision}
     Block --> Decision
     Decision -->|Approved| Execute[Execute]
-    Decision -->|Denied| Skip[Skip]
+    Decision -->|Denied| Skip[Block action / fail if approval_denied]
     Decision -->|Needs more info| Inspect[Inspect context]
 
     style Auto fill:#5cb85c,stroke:#3d8b3d,color:#fff
     style Preview fill:#f0ad4e,stroke:#c07d1a,color:#fff
     style Block fill:#e85d5d,stroke:#a33,color:#fff
 ```
+
+> **Reducer note:** A tool-level denial via `approval_resolved` (`decision: "rejected"`) blocks the action and returns a non-terminal run to `running` (so the workflow can recover or stop cleanly), whereas a run-level `approval_denied` event (`run-reducer.ts:2156-2167`) settles the run immediately as `failed` (`approval_rejected`).
 
 ### Local DAX workspace
 
@@ -289,8 +295,9 @@ When a run fails, DAX records a **terminal reason**:
 | `workflow_rejected` | The run was rejected                          |
 | `workflow_expired`  | The run expired                               |
 
-> An approval denial settles the run as `failed` with reason `approval_rejected`
-> (run-reducer.ts:348-360). The full canonical enum is `workflows/types.ts:21-33`;
+> In `packages/dax/src/state/events/run-reducer.ts`, `approval_denied`
+> (`:2156-2167`) settles the run as `failed` with error code `approval_rejected`.
+> The full canonical terminal-reason enum is `workflows/types.ts:21-33`;
 > `server/run-contract.ts:15-26` declares the same enum independently.
 
 ## Trust Scoring

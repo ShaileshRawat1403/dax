@@ -17,19 +17,21 @@ This guide explains how DAX should be framed as a product.
 
 ## One-Line Positioning
 
-**DAX is the governed execution workstation for AI-driven software work, giving teams approvals, replayability, and audit-grade control instead of black-box agent behavior.**
+**DAX is the governed personal development workstation for private builders and engineering teams running AI-assisted SDLC, giving operators approvals, replayability, and audit-grade control instead of black-box agent behavior.**
 
 ## Short Version
 
 DAX is not trying to be the most conversational AI coding tool.
 
-DAX is trying to be the most trustworthy system for running AI work in a real repository when the work needs:
+DAX is trying to be the most trustworthy personal execution workstation for running AI work in a real repository when the work needs:
 
 - explicit approval points
 - visible planned changes
 - durable run history
 - operator review
 - recovery after interruption
+
+> **Scope note:** Existing governance doctrine (`Intent → ExecutionContract → RunState → Approval → Artifact`) applies across all surfaces. Persistent personal-assistant capabilities and PocketFabric ARM64 deployment remain **planned** work and are not shipped runtime capabilities.
 
 ## Product Category
 

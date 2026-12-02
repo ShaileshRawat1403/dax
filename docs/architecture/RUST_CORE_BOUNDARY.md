@@ -87,3 +87,20 @@ Later, if profiling proves the need, DAX may consider NAPI or WASM for specific 
 - approval requirements are deterministic
 - audit posture is derived from structured facts
 - proof reports can be generated in CI
+
+## Individual Sidecar Status (`SOURCE_VERIFIED` at `78f863ce`)
+
+All five sidecar crates exist in `Cargo.toml`, resolve via
+`packages/dax/src/rust/resolve-binary.ts` (`DAX_RUST_BIN_DIR` → executable-adjacent
+binary → `cargo run -q -p <crate>-bin --`), and communicate over JSON stdio.
+However, release availability, runtime wiring, and fallback behavior differ per
+sidecar:
+
+| Sidecar | Release Packaging (`v2.0.1` `publication.json`) | Runtime Integration & Activation | When Binary Is Absent |
+|---|---|---|---|
+| `dax-core` | Bundled in `dax-linux-x64.tar.gz` only; omitted in ARM64, macOS, and Windows release archives | Live CLI integration via `dax verify replay` (`src/cli/cmd/verify.ts` → `src/verify/replay.ts`), plus `eval:smoke` & `release:check` | Throws `DaxCoreError` (unless `cargo run` succeeds with local Rust toolchain) |
+| `dax-policy` | Bundled in `dax-linux-x64.tar.gz` only | Opt-in live governance integration in `src/governance/next.ts` (`classifyPathsWithRust`), **disabled by default** unless `DAX_RUST_POLICY=1\|true`; also used by `release:check` | **Fails closed** (`PolicyUnavailableError`) when `DAX_RUST_POLICY` is enabled; not invoked when unset |
+| `dax-indexer` | Bundled in `dax-linux-x64.tar.gz` only | Opt-in live intent-hint integration in `src/intent/interpret.ts` (`getRelevantFiles`), **disabled by default** unless `DAX_INDEXER=1\|true`; also used by `eval:smoke` | **Degrades cleanly** to regex prompt hints (`indexerUnavailable`) |
+| `dax-audit` | Bundled in `dax-linux-x64.tar.gz` only | Proof/eval/release-check surface (`script/release-check.ts`, `script/eval.ts`, `demo:proof-ladder`, tests); **not wired** into live run/session execution | Not invoked in normal live runs; proof commands fail if no binary or `cargo` |
+| `dax-ledger` | Bundled in `dax-linux-x64.tar.gz` only | Proof/test surface only (`src/pm/chain.ts` mirrors golden vectors in TS; `dax verify audit` uses TS `PM.verify_events`); live `DAX_LEDGER=1` emission is **not wired** | Not invoked in live runs (`RUST_LEDGER.md`) |
+| `dax-storage` | None (not built) | **Planned candidate architecture only** (`RUST_STORAGE.md` — no code exists) | N/A (JSON stores remain active) |

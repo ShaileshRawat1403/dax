@@ -19,6 +19,10 @@ Phase 1 output of the docs-only refresh sweep. Audits every in-scope doc under
 `docs/` against the current source tree on branch `docs/architecture-refresh`
 (HEAD `73910aa`). Research only — no files were modified.
 
+> **Consolidation Addendum (2026-12-02):**
+> - Subsequent consolidation updates on `docs/knowledge-consolidation` (from `78f863ce`) refreshed [DAX_STATUS.md](../DAX_STATUS.md), [ARCHITECTURE.md](./ARCHITECTURE.md), [RUST_CORE_BOUNDARY.md](./RUST_CORE_BOUNDARY.md), [DAX_EVENT_DRIVEN_LIFECYCLE.md](./DAX_EVENT_DRIVEN_LIFECYCLE.md), [RUNS_APPROVALS_AND_RECOVERY.md](../product/RUNS_APPROVALS_AND_RECOVERY.md), [TRANSPARENCY_AND_LIMITATIONS.md](../product/TRANSPARENCY_AND_LIMITATIONS.md), [WHAT_IS_DAX.md](../product/WHAT_IS_DAX.md), [POSITIONING.md](../product/POSITIONING.md), [antigravity-verification.md](../providers/antigravity-verification.md), [RELEASE_GATES.md](../../RELEASE_GATES.md), [CHANGELOG.md](../../CHANGELOG.md), and [CLAUDE.md](../../CLAUDE.md), and established [CONTEXT_INDEX.md](../CONTEXT_INDEX.md) and [RISKS_AND_OPEN_DECISIONS.md](../RISKS_AND_OPEN_DECISIONS.md).
+> - **Remaining tracked drift (deferred outside docs-only consolidation or awaiting release chore):** `.github/workflows/publish-homebrew.yml`, `.github/workflows/publish-winget.yml`, `packages/dax/script/publish.ts`, and `docs/product/distribution.md` retain `dax-tui` defaults; `docs/releases/` stops at `v1.2.0` (`2.0.x` notes live in `docs/product/`); `packages/dax/src/config/config.ts` doc states 5,000 ms MCP timeout vs `DEFAULT_TIMEOUT = 30_000` in `mcp/index.ts`; `AGENTS.md:3` cites `/Users/Shailesh/MYAIAGENTS/dax`; `CONTRIBUTING.md:34-38` mentions `feature/` vs `AGENTS.md` `feat/`.
+
 ## Scope
 
 | Directory | Docs | Covered |
