@@ -52,6 +52,27 @@ import {
 } from "/review/governance.js"
 
 const byId = (id) => document.getElementById(id)
+const themeKey = "dax-workspace-theme"
+let theme = null
+try {
+  theme = globalThis.localStorage.getItem(themeKey)
+} catch {
+  // The workspace stays dark by default without local storage.
+}
+const themeButton = byId("theme")
+
+function renderTheme() {
+  // Dark is the default; a stored choice of light is honoured.
+  const dark = theme !== "light"
+  document.documentElement.dataset.theme = dark ? "dark" : "light"
+  const label = dark ? "Switch to light theme" : "Switch to dark theme"
+  themeButton?.setAttribute("aria-label", label)
+  const menuTheme = byId("workspace-menu-theme")
+  if (menuTheme) menuTheme.textContent = label
+}
+
+renderTheme()
+
 const mainRegion = byId("main")
 if (mainRegion) mainRegion.tabIndex = -1
 const tabs = [...document.querySelectorAll("[data-view]")]
@@ -3384,9 +3405,10 @@ function setAllFiles(open) {
   for (const block of byId("patch").querySelectorAll(".patch-file")) block.open = open
 }
 
-function setWrap(wrap) {
+function setWrap(wrap, { persist = true } = {}) {
   byId("wrap-lines").setAttribute("aria-pressed", String(wrap))
   byId("patch").dataset.wrap = String(wrap)
+  if (!persist) return
   try {
     globalThis.localStorage.setItem("dax-diff-wrap", wrap ? "1" : "0")
   } catch {
@@ -3569,24 +3591,6 @@ byId("workspace-help").addEventListener("click", () => {
   openShortcuts()
 })
 
-const themeButton = byId("theme")
-const themeKey = "dax-workspace-theme"
-let theme = null
-try {
-  theme = globalThis.localStorage.getItem(themeKey)
-} catch {
-  // The workspace still follows the system appearance without local storage.
-}
-
-function renderTheme() {
-  // Dark is the default; a stored choice of light is honoured.
-  const dark = theme !== "light"
-  document.documentElement.dataset.theme = dark ? "dark" : "light"
-  const label = dark ? "Switch to light theme" : "Switch to dark theme"
-  themeButton.setAttribute("aria-label", label)
-  byId("workspace-menu-theme").textContent = label
-}
-
 themeButton.addEventListener("click", () => {
   theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
   renderTheme()
@@ -3596,7 +3600,6 @@ themeButton.addEventListener("click", () => {
     // The change still applies for the current page.
   }
 })
-renderTheme()
 
 /* ---------- Keyboard ---------- */
 
@@ -3843,9 +3846,9 @@ document.addEventListener("keydown", (event) => {
 })
 
 try {
-  if (globalThis.localStorage.getItem("dax-diff-wrap") === "1") setWrap(true)
+  setWrap(globalThis.localStorage.getItem("dax-diff-wrap") !== "0", { persist: false })
 } catch {
-  // Wrapping stays off without storage.
+  setWrap(true, { persist: false })
 }
 byId("template-toggle").addEventListener("click", () => setTemplateMenu(byId("templates").hidden))
 byId("templates").addEventListener("keydown", (event) => {

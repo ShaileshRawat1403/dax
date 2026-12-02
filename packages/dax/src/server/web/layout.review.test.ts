@@ -90,3 +90,25 @@ test("browser-safe project context pills exist across headers and repository is 
   const mobile = css.slice(css.indexOf("@media (max-width: 759px)"))
   expect(mobile).toMatch(/\.thread-head\s*\{[^}]*flex-wrap:\s*wrap/)
 })
+
+test("design foundation defines normalized tokens, root warning semantics, and dark-first viewport metadata", () => {
+  for (const token of ["--text-xs:", "--text-sm:", "--text-md:", "--text-base:", "--text-lg:", "--space-3:", "--warn:", "--warn-soft:", "--ease-ui:", "--dur-fast:"]) {
+    expect(css).toContain(token)
+  }
+  expect(css).not.toContain("--gov-warn")
+  expect(html).toContain('content="dark light"')
+  expect(html).toContain("viewport-fit=cover")
+})
+
+test("select dropdowns suppress native chevrons, diff wrap defaults on, commands scroll cleanly, and errors use semantic styling", () => {
+  expect(css).toMatch(/\.worker-pick select\s*\{[^}]*-webkit-appearance:\s*none/)
+  expect(css).toMatch(/\.worker-pick select\s*\{[^}]*appearance:\s*none/)
+  expect(css).toContain(".worker-pick select::picker-icon")
+  expect(css).not.toContain("::-ms-expand")
+  expect(html).toMatch(/id="wrap-lines"[^>]*aria-pressed="true"/)
+  expect(html).toContain('id="patch" data-wrap="true"')
+  expect(css).toMatch(/\.command code\s*\{[^}]*white-space:\s*nowrap/)
+  expect(css).toMatch(/\.chat-message-error\s*\{[^}]*background:\s*var\(--bad-soft\)/)
+  expect(css).toContain("env(safe-area-inset-bottom")
+  expect(css).toMatch(/\.sidebar-conversations\s*\{[^}]*margin:\s*0 var\(--space-3\)/)
+})

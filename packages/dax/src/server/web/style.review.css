@@ -27,6 +27,8 @@
   --focus: #8c9cff;
   --good: #8fcaa3;
   --good-soft: rgb(143 202 163 / 0.12);
+  --warn: #e9c46a;
+  --warn-soft: rgb(233 196 106 / 0.12);
   --bad: #f09e94;
   --bad-soft: rgb(240 158 148 / 0.12);
   --active: #a7a7a7;
@@ -37,6 +39,23 @@
   --del-text: #f3aca3;
   --shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 10px 30px rgb(0 0 0 / 0.3);
   --shadow-pop: 0 24px 60px rgb(0 0 0 / 0.55);
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 28px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --ease-ui: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --dur-fast: 140ms;
+  --dur-mid: 200ms;
   --radius: 10px;
   --radius-lg: 16px;
   --radius-xl: 22px;
@@ -46,7 +65,7 @@
   --sidebar-width: 272px;
   --topbar: 48px;
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 1.45;
   color: var(--text);
   background: var(--bg);
@@ -78,6 +97,8 @@
   --focus: #3846b0;
   --good: #2c6847;
   --good-soft: #e3efe7;
+  --warn: #7a5200;
+  --warn-soft: #fbf1d9;
   --bad: #a1372b;
   --bad-soft: #f8e5e1;
   --active: #5c5c5c;
@@ -98,9 +119,15 @@
 [hidden] {
   display: none !important;
 }
+html {
+  background: var(--bg);
+  color: var(--text);
+}
 body {
   margin: 0;
   overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
 }
 button,
 a {
@@ -570,7 +597,7 @@ select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 19px;
+  font-size: var(--text-lg);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -595,7 +622,7 @@ select:focus-visible {
   border-color: transparent;
   border-radius: 10px;
   background: var(--hover);
-  font-size: 13.5px;
+  font-size: var(--text-md);
 }
 #run-filter::-webkit-search-cancel-button {
   display: none;
@@ -607,7 +634,7 @@ select:focus-visible {
   border-radius: 5px;
   background: var(--hover);
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--text-xs);
   pointer-events: none;
 }
 .sidebar-nav {
@@ -626,8 +653,9 @@ select:focus-visible {
   border-radius: 10px;
   background: transparent;
   color: var(--text);
-  font-size: 14.5px;
+  font-size: var(--text-base);
   text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-ui), color var(--dur-fast) var(--ease-ui);
 }
 .nav-row .icon {
   width: 18px;
@@ -692,6 +720,7 @@ select:focus-visible {
   padding: 0 10px;
   border-radius: 10px;
   color: var(--text);
+  transition: background-color var(--dur-fast) var(--ease-ui), color var(--dur-fast) var(--ease-ui);
 }
 .run-link:hover {
   background: var(--hover);
@@ -705,7 +734,7 @@ select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14.5px;
+  font-size: var(--text-base);
 }
 .run-sub {
   display: contents;
@@ -790,20 +819,22 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-3);
   min-height: 56px;
-  padding: 10px 14px 10px 28px;
+  padding: 10px 14px 10px 24px;
 }
 .conversation:not([data-mode="run"]) .thread-head {
   visibility: hidden;
 }
 .thread-title {
   display: flex;
+  flex: 1 1 180px;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
 .thread-title .run-title {
+  min-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -814,9 +845,10 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--text-3);
-  font-size: 13px;
+  font-size: var(--text-md);
 }
 .meta-item {
   margin-right: 8px;
@@ -825,7 +857,7 @@ select:focus-visible {
 .project-pill {
   display: inline-block;
   flex: 0 1 auto;
-  max-width: 180px;
+  max-width: 150px;
   height: 22px;
   padding: 0 8px;
   overflow: hidden;
@@ -833,7 +865,7 @@ select:focus-visible {
   border-radius: 999px;
   background: var(--surface);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--text-sm);
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1306,23 +1338,32 @@ select:focus-visible {
 .worker-pick .icon {
   position: absolute;
   right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 14px;
   height: 14px;
   color: var(--text-3);
   pointer-events: none;
 }
 .worker-pick select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
-  field-sizing: content;
+  background-image: none;
   height: 32px;
-  max-width: 190px;
+  max-width: 200px;
   padding: 0 28px 0 10px;
   border: 0;
   border-radius: 9px;
   background-color: transparent;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--text-md);
+  line-height: 32px;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-ui), color var(--dur-fast) var(--ease-ui);
+}
+.worker-pick select::picker-icon {
+  display: none;
 }
 .worker-pick select:hover {
   background-color: var(--hover);
@@ -1331,7 +1372,7 @@ select:focus-visible {
 .composer-hint {
   margin: 7px 3px 0;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--text-md);
 }
 .composer-hint:empty {
   display: none;
@@ -1779,7 +1820,8 @@ button.file-row:hover {
 .approval-card {
   display: grid;
   gap: 10px;
-  padding: 16px;
+  min-width: 0;
+  padding: var(--space-4);
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
@@ -1796,7 +1838,7 @@ button.file-row:hover {
   gap: 10px;
 }
 .approval-head h3 {
-  font-size: 14.5px;
+  font-size: var(--text-base);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1810,22 +1852,28 @@ button.file-row:hover {
 .command {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 8px 8px 12px;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   border-radius: 12px;
   background: var(--sunken);
 }
 .command code {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  font-size: var(--text-sm);
 }
 .command-icon {
+  flex: none;
   color: var(--text-3);
 }
 .meta-button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 5px;
   height: 28px;
@@ -1834,9 +1882,9 @@ button.file-row:hover {
   border-radius: 8px;
   background: var(--hover);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--text-sm);
   max-width: 100%;
-  overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) var(--ease-ui), color var(--dur-fast) var(--ease-ui);
 }
 .meta-button .icon {
   width: 14px;
@@ -2112,6 +2160,11 @@ button.file-row:hover {
     display: none;
   }
 }
+@media (max-width: 1480px) and (min-width: 1120px) {
+  .workspace[data-review="visible"]:not([data-review-hidden]) .thread-meta .meta-item {
+    display: none;
+  }
+}
 @media (max-width: 1119px) {
   .workspace,
   .workspace[data-rail="closed"] {
@@ -2126,7 +2179,7 @@ button.file-row:hover {
     grid-row: 1;
     flex-direction: row;
     gap: 2px;
-    padding: 0 8px;
+    padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
     border-bottom: 1px solid var(--line);
   }
   .brand {
@@ -2217,6 +2270,7 @@ button.file-row:hover {
     z-index: 3;
     inset: var(--topbar) auto 0 0;
     width: min(300px, calc(100vw - 48px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     box-shadow: var(--shadow-pop);
   }
   .workspace[data-rail="open"] .rail-scrim {
@@ -2252,7 +2306,10 @@ button.file-row:hover {
     padding: 8px 16px 18px;
   }
   .workspace-composer {
-    padding: 6px 12px 12px;
+    padding: 6px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .review-scroll {
+    padding: 4px 10px calc(24px + env(safe-area-inset-bottom, 0px));
   }
   .composer-context {
     column-gap: 6px;
@@ -3228,28 +3285,28 @@ button.tray-chip[aria-expanded="true"] {
   overflow: visible;
 }
 .history-label {
-  margin: 12px 22px 6px;
+  margin: 12px 10px 6px;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--text-sm);
   font-weight: 600;
 }
 .history-status {
-  margin: 0 22px;
+  margin: 0 10px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 .history-status:empty {
   display: none;
 }
 .sidebar-conversations {
-  margin-bottom: 12px;
-  padding-bottom: 8px;
+  margin: 0 var(--space-3) var(--space-3);
+  padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
 #chat-list {
   display: grid;
   gap: 2px;
-  padding: 0 12px;
+  padding: 0;
 }
 .chat-link {
   min-width: 0;
@@ -3363,11 +3420,20 @@ button.tray-chip[aria-expanded="true"] {
 .chat-message-text + .chat-message-text {
   margin-top: 0.75em;
 }
-.chat-progress,
-.chat-message-error {
-  margin-top: 12px;
+.chat-progress {
+  margin-top: var(--space-3);
   color: var(--text-2);
-  font-size: 13px;
+  font-size: var(--text-md);
+}
+.chat-message-error {
+  margin-top: var(--space-3);
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--bad-soft);
+  box-shadow: inset 3px 0 0 var(--bad);
+  color: var(--text);
+  font-size: var(--text-md);
+  line-height: 1.45;
 }
 .chat-model,
 .chat-keys {
@@ -3530,17 +3596,10 @@ button.tray-chip[aria-expanded="true"] {
 }
 
 /* ---------- Governance: decision brief ---------- */
-:root {
-  --gov-warn: #e9c46a;
-  --gov-warn-soft: rgb(233 196 106 / 0.12);
-}
-:root[data-theme="light"] {
-  --gov-warn: #7a5200;
-  --gov-warn-soft: #fbf1d9;
-}
 .gov-brief {
   display: grid;
   gap: 10px;
+  min-width: 0;
   margin-top: 10px;
   padding: 14px 18px 16px;
   border-radius: var(--radius-lg);
@@ -3550,7 +3609,7 @@ button.tray-chip[aria-expanded="true"] {
   display: none;
 }
 .gov-brief[data-level="warn"] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gov-warn) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent);
 }
 .gov-brief[data-level="blocked"] {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bad) 45%, transparent);
@@ -3587,8 +3646,8 @@ button.tray-chip[aria-expanded="true"] {
   color: var(--good);
 }
 .gov-risk[data-risk="high"] {
-  background: var(--gov-warn-soft);
-  color: var(--gov-warn);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .gov-risk[data-risk="critical"] {
   background: var(--bad-soft);
@@ -3607,13 +3666,13 @@ button.tray-chip[aria-expanded="true"] {
   gap: 8px;
   padding: 8px 10px;
   border-radius: var(--radius);
-  background: var(--gov-warn-soft);
+  background: var(--warn-soft);
   color: var(--text);
 }
 .gov-warnings .icon {
   flex: none;
   margin-top: 2px;
-  color: var(--gov-warn);
+  color: var(--warn);
 }
 .gov-brief[data-level="blocked"] > .gov-warnings li:first-child,
 .gov-brief-item[data-level="blocked"] .gov-warnings li:first-child {
@@ -3661,6 +3720,7 @@ button.tray-chip[aria-expanded="true"] {
 .gov-command {
   display: grid;
   gap: 4px;
+  min-width: 0;
 }
 .gov-command-label {
   color: var(--text-3);
@@ -3723,7 +3783,7 @@ button.tray-chip[aria-expanded="true"] {
   background: var(--surface);
 }
 .gov-safeguard[data-tone="warn"] {
-  background: var(--gov-warn-soft);
+  background: var(--warn-soft);
 }
 .gov-safeguard dt {
   color: var(--text-3);
@@ -3739,7 +3799,7 @@ button.tray-chip[aria-expanded="true"] {
 .gov-safeguard[data-tone="warn"] dd .icon {
   flex: none;
   margin-top: 2px;
-  color: var(--gov-warn);
+  color: var(--warn);
 }
 .gov-safeguard-names {
   color: var(--text-2);
@@ -3918,8 +3978,8 @@ button.tray-chip[aria-expanded="true"] {
   color: var(--good);
 }
 .gov-evidence-step[data-ok="false"] .gov-evidence-mark {
-  background: var(--gov-warn-soft);
-  color: var(--gov-warn);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .gov-evidence-mark .icon {
   width: 12px;
@@ -4000,7 +4060,7 @@ button.tray-chip[aria-expanded="true"] {
   background: var(--surface);
 }
 .gov-preflight[data-tone="warn"] {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gov-warn) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent);
 }
 .gov-preflight > summary {
   display: flex;
@@ -4064,7 +4124,7 @@ button.tray-chip[aria-expanded="true"] {
 .gov-preflight-problem .icon {
   flex: none;
   margin-top: 2px;
-  color: var(--gov-warn);
+  color: var(--warn);
 }
 
 /* ---------- Governance: runtime tool approvals ---------- */
@@ -4084,7 +4144,7 @@ button.tray-chip[aria-expanded="true"] {
   overflow-wrap: anywhere;
 }
 .gov-runtime-item[data-risk="privacy"] {
-  box-shadow: inset 3px 0 0 var(--gov-warn);
+  box-shadow: inset 3px 0 0 var(--warn);
 }
 .gov-runtime-item[data-risk="critical"] {
   box-shadow: inset 3px 0 0 var(--bad);
@@ -4104,8 +4164,8 @@ button.tray-chip[aria-expanded="true"] {
   min-width: 20px;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--gov-warn-soft);
-  color: var(--gov-warn);
+  background: var(--warn-soft);
+  color: var(--warn);
   font-size: 12px;
   text-align: center;
 }
@@ -4147,6 +4207,7 @@ button.tray-chip[aria-expanded="true"] {
 .gov-brief-item {
   display: grid;
   gap: 10px;
+  min-width: 0;
   padding: 12px 14px;
   border-radius: var(--radius);
   background: var(--sunken);
@@ -4155,7 +4216,7 @@ button.tray-chip[aria-expanded="true"] {
   box-shadow: inset 3px 0 0 var(--bad);
 }
 .gov-brief-item[data-level="warn"] {
-  box-shadow: inset 3px 0 0 var(--gov-warn);
+  box-shadow: inset 3px 0 0 var(--warn);
 }
 .gov-brief-item-title {
   font-size: 13.5px;
@@ -4179,21 +4240,21 @@ button.tray-chip[aria-expanded="true"] {
 /* Colour carries meaning only alongside words or an icon: green for passed,
    amber for something to check, red for failed or critical. */
 .pill[data-tone="warn"] {
-  background: var(--gov-warn-soft);
-  color: var(--gov-warn);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .check[data-tone="warn"] .check-mark {
-  background: var(--gov-warn-soft);
-  color: var(--gov-warn);
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 .check[data-tone="bad"] {
   box-shadow: inset 3px 0 0 var(--bad);
 }
 .check[data-tone="warn"] {
-  box-shadow: inset 3px 0 0 var(--gov-warn);
+  box-shadow: inset 3px 0 0 var(--warn);
 }
 .tabs .count[data-tone="warn"] {
-  color: var(--gov-warn);
+  color: var(--warn);
 }
 .tabs .count[data-tone="good"] {
   color: var(--good);
@@ -4203,8 +4264,8 @@ button.tray-chip[aria-expanded="true"] {
 }
 .approval-card[data-risk="high"] {
   box-shadow:
-    inset 3px 0 0 var(--gov-warn),
-    inset 0 0 0 1px color-mix(in srgb, var(--gov-warn) 35%, transparent);
+    inset 3px 0 0 var(--warn),
+    inset 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent);
 }
 .approval-card[data-risk="critical"] {
   box-shadow:
@@ -4227,8 +4288,8 @@ button.tray-chip[aria-expanded="true"] {
 .gov-safeguards-count {
   padding: 1px 8px;
   border-radius: 999px;
-  background: var(--gov-warn-soft);
-  color: var(--gov-warn);
+  background: var(--warn-soft);
+  color: var(--warn);
   font-weight: 500;
 }
 /* Safeguards wrap as whole cards: short values share a row, and a card never

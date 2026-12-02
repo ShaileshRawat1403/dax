@@ -2,8 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
     <title>Workspace · DAX</title>
     <link rel="stylesheet" href="/review/review.css" />
     <script type="module" src="/review/review.js"></script>
@@ -571,12 +571,12 @@
                 <button id="collapse-all" class="tool-button" type="button">
                   <svg class="icon" aria-hidden="true"><use href="#i-fold" /></svg>Collapse all
                 </button>
-                <button id="wrap-lines" class="tool-button" type="button" aria-pressed="false">
+                <button id="wrap-lines" class="tool-button" type="button" aria-pressed="true">
                   <svg class="icon" aria-hidden="true"><use href="#i-wrap" /></svg>Wrap lines
                 </button>
               </div>
               <div id="file-list"></div>
-              <div id="patch"></div>
+              <div id="patch" data-wrap="true"></div>
             </section>
             <section id="checks" class="view" role="tabpanel" aria-labelledby="tab-checks" aria-label="Checks" hidden></section>
             <section id="approval" class="view" role="tabpanel" aria-labelledby="tab-approval" aria-label="Approval" hidden></section>
