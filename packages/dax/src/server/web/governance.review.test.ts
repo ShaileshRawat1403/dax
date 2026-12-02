@@ -652,3 +652,62 @@ test("prioritizedSafeguardItems surfaces warning safeguards ahead of neutral one
     "Project trust",
   ])
 })
+
+test("draftProjectKey and evaluateTaskDraft bind drafts to a project without storing filesystem paths", () => {
+  const keyAlpha = governance.draftProjectKey("/private/tmp/work/acme-payments-api")
+  const keyBeta = governance.draftProjectKey("/private/tmp/work/acme-docs-portal")
+  expect(keyAlpha).toMatch(/^proj_[0-9a-f]{8}$/)
+  expect(keyAlpha).not.toContain("acme-payments-api")
+  expect(keyAlpha).not.toBe(keyBeta)
+
+  const payload = JSON.stringify({
+    task: "Update retry backoff with jitter",
+    paths: ["src/http/**"],
+    checks: ["bun test"],
+    chatId: "ses_chat_webchat",
+    projectKey: keyAlpha,
+    createdAt: 1700000000000,
+  })
+  expect(governance.evaluateTaskDraft(payload, keyAlpha)).toMatchObject({
+    ok: true,
+    draft: {
+      task: "Update retry backoff with jitter",
+      paths: ["src/http/**"],
+      checks: ["bun test"],
+      projectKey: keyAlpha,
+    },
+  })
+  expect(governance.evaluateTaskDraft(payload, keyBeta)).toEqual({ ok: false, reason: "project_mismatch" })
+  expect(governance.parseTaskDraft(payload, keyBeta)).toBeUndefined()
+})
+
+test("buildChatTaskDraft extracts bounded relative paths and safe checks while ignoring failed turns", () => {
+  const projectKey = governance.draftProjectKey("/tmp/acme-payments-api")
+  const draft = governance.buildChatTaskDraft({
+    chatId: "ses_retry_webchat",
+    projectKey,
+    title: "Refactor retry backoff",
+    messages: [
+      { role: "user", failed: false, text: ["Inspect retry backoff before editing."] },
+      {
+        role: "assistant",
+        failed: true,
+        text: ["Broken reply pointing to `/etc/passwd` and `../secret.txt`"],
+      },
+      {
+        role: "assistant",
+        failed: false,
+        text: [
+          "Plan looks clean:\n1. Update `src/http/retry.ts` and `test/http/retry.test.ts`.\n2. Bound write scope to `src/http/**` and run `bun test`.",
+        ],
+      },
+    ],
+  })
+  expect(draft.projectKey).toBe(projectKey)
+  expect(draft.chatId).toBe("ses_retry_webchat")
+  expect(draft.task).toContain("Update src/http/retry.ts")
+  expect(draft.paths).toEqual(["src/http/retry.ts", "test/http/retry.test.ts", "src/http/**"])
+  expect(draft.paths).not.toContain("/etc/passwd")
+  expect(draft.paths).not.toContain("../secret.txt")
+  expect(draft.checks).toEqual(["bun test"])
+})

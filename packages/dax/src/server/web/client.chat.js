@@ -1,5 +1,6 @@
 /* global document */
-import { formatWhen, parseAssistantBlocks, reviewProjectUrl } from "/review/model.js"
+import { formatWhen, parseAssistantBlocks, projectDisplayName, reviewProjectUrl } from "/review/model.js"
+import { buildChatTaskDraft, draftProjectKey, taskDraftKey } from "/review/governance.js"
 
 const base = "/review/chats"
 const byId = (id) => document.getElementById(id)
@@ -118,7 +119,7 @@ export function createChat({ navigate, setTitle }) {
   const pending = new Set()
   const failures = new Map()
   const unsent = new Map()
-  let project, model, modelTask, creating, selection, stream
+  let project, routeProject, model, modelTask, creating, selection, stream
   let items = []
   let filterQuery = ""
   let listTask, listTimer
@@ -127,6 +128,7 @@ export function createChat({ navigate, setTitle }) {
   let snapshotKey
   let renderedProgress
   let renderedFailureKey
+  let renderedHandoffKey
 
   function setText(target, text) {
     if (target.textContent !== text) target.textContent = text
@@ -281,6 +283,69 @@ export function createChat({ navigate, setTitle }) {
       setText(progress, status)
       progress.hidden = !status
       renderedProgress = status
+    }
+
+    const handoff = byId("chat-handoff")
+    if (handoff) {
+      const hasAssistantTurn = Boolean(
+        data?.messages?.some((m) => m.role === "assistant" && !m.failed && m.completed && m.text.some(Boolean)),
+      )
+      const showHandoff = Boolean(id && data?.messages?.length && hasAssistantTurn && !busy && !creating)
+      const projectKey = draftProjectKey(project?.repository, routeProject) ?? ""
+      const handoffKey = showHandoff
+        ? `${id}|${projectKey}|${Boolean(project?.canStartRuns)}|${data.messages.length}`
+        : "hidden"
+      if (handoffKey !== renderedHandoffKey) {
+        const wasAtBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120
+        renderedHandoffKey = handoffKey
+        handoff.replaceChildren()
+        handoff.hidden = !showHandoff
+        if (showHandoff) {
+          const draft = buildChatTaskDraft({
+            chatId: id,
+            projectKey: projectKey || undefined,
+            title: data.title,
+            messages: data.messages,
+          })
+          const repoName = projectDisplayName(project?.repository)
+          const copy = element("div", undefined, "chat-handoff-copy")
+          const titleLine = element(
+            "p",
+            repoName ? `Prepare an editable governed draft for ${repoName}?` : "Prepare an editable governed draft?",
+            "chat-handoff-title",
+          )
+          const hintParts = []
+          if (draft.paths.length || draft.checks.length) {
+            hintParts.push(`Draft hints: ${[...draft.paths.slice(0, 2), ...draft.checks.slice(0, 1)].join(", ")}`)
+          }
+          hintParts.push(
+            project?.canStartRuns
+              ? "Paths and checks require explicit confirmation before launching."
+              : "Opens an editable draft preview (launching requires DAX_SERVER_PASSWORD).",
+          )
+          const subLine = element("p", hintParts.join(" · "), "chat-handoff-scope")
+          copy.append(titleLine, subLine)
+
+          const actionBtn = element("button", "Review editable draft →", "button primary chat-handoff-btn")
+          actionBtn.type = "button"
+          actionBtn.addEventListener("click", () => {
+            const latestDraft = buildChatTaskDraft({
+              chatId: id,
+              projectKey: draftProjectKey(project?.repository, routeProject),
+              title: data.title,
+              messages: data.messages,
+            })
+            try {
+              globalThis.sessionStorage.setItem(taskDraftKey, JSON.stringify(latestDraft))
+            } catch {
+              // Storage unavailable; navigate still opens the editable composer cleanly.
+            }
+            navigate("new", { focusComposer: true })
+          })
+          handoff.append(copy, actionBtn)
+          if (wasAtBottom) scroll.scrollTop = scroll.scrollHeight
+        }
+      }
     }
   }
 
@@ -606,8 +671,9 @@ export function createChat({ navigate, setTitle }) {
       refreshThread()
       loadModel()
     },
-    setProject(info) {
+    setProject(info, nextRouteProject) {
       project = info ?? null
+      routeProject = nextRouteProject
       if (selection && project?.canChat) loadModel()
       renderState()
     },

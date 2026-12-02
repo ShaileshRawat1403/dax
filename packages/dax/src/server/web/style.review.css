@@ -923,12 +923,13 @@ select:focus-visible {
   color: var(--text-2);
   text-align: center;
 }
-/* New task: the greeting sits centred in the thread, the composer stays docked. */
+/* New task: center vertically while space remains, pin safely to top when taller. */
 .conversation[data-mode="new"] .conversation-scroll {
-  justify-content: center;
+  justify-content: flex-start;
 }
 .conversation[data-mode="new"] .conversation-content {
-  padding-bottom: clamp(24px, 5vh, 48px);
+  margin-block: auto;
+  padding-bottom: clamp(20px, 4vh, 36px);
 }
 .starter {
   display: grid;
@@ -4370,25 +4371,164 @@ button.tray-chip[aria-expanded="true"] {
 }
 
 /* ---------- Governance: task draft from chat ---------- */
+.chat-handoff {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 24px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: var(--radius-lg, 16px);
+  background: var(--surface);
+}
+.chat-handoff-copy {
+  display: grid;
+  gap: 4px;
+  min-width: min(260px, 100%);
+  flex: 1 1 260px;
+}
+.chat-handoff-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 560;
+}
+.chat-handoff-scope {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-md);
+  line-height: 1.45;
+}
+.chat-handoff-btn {
+  flex: none;
+}
+.draft-confirm-box {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
 .gov-draft-note {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 4px 8px;
-  margin-bottom: 8px;
-  padding: 8px 12px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
   border-radius: var(--radius);
   background: var(--accent-soft);
   color: var(--text);
   font-size: 13px;
 }
 .gov-draft-note .icon {
-  margin-top: 2px;
   color: var(--accent-text);
 }
-.gov-draft-note .gov-link {
-  grid-column: 2;
-  justify-self: start;
+.draft-banner-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.draft-banner-copy span {
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.draft-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.draft-overwrite {
+  display: grid;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--warn-soft);
+  box-shadow: inset 3px 0 0 var(--warn);
+  color: var(--text);
+  font-size: var(--text-md);
+}
+.draft-overwrite p {
+  margin: 0;
+}
+.draft-overwrite-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.draft-confirm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 8px;
+}
+.draft-confirm-row {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  transition: border-color var(--dur-fast) var(--ease-ui), background-color var(--dur-fast) var(--ease-ui);
+}
+.draft-confirm-row[data-confirmed="true"] {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--line));
+}
+.draft-confirm-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.draft-confirm-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.draft-confirm-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+}
+.draft-state-pill[data-confirmed="false"] {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.draft-state-pill[data-confirmed="true"] {
+  background: color-mix(in srgb, var(--good) 16%, transparent);
+  color: var(--good);
+}
+.draft-confirm-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 24px;
+}
+.draft-confirm-detail .text-button {
+  flex: none;
+  white-space: nowrap;
+}
+.draft-confirm-detail code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+}
+@media (max-width: 640px) {
+  .gov-draft-note {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .draft-banner-actions {
+    grid-column: 2;
+  }
 }
 .review-bar:has([data-view="inspector"]) .tabs {
   /* Room for the focus ring inside the scrolling row. */

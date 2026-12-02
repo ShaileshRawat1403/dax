@@ -41,9 +41,10 @@ import { createChat } from "/review/chat.js"
 import {
   decisionBrief,
   decisionNotice,
+  draftProjectKey,
+  evaluateTaskDraft,
   explicitRisk,
   isReviewEvent,
-  parseTaskDraft,
   pendingApprovals,
   prioritizedSafeguardItems,
   runPhases,
@@ -2462,38 +2463,116 @@ function showStarter() {
  * the operator presses Start run.
  */
 function applyTaskDraft() {
+  if (!projectLoaded || !project) return
   let raw
   try {
     raw = globalThis.sessionStorage.getItem(taskDraftKey)
-    if (raw !== null) globalThis.sessionStorage.removeItem(taskDraftKey)
+    if (raw === null) {
+      renderDraftConfirmBox()
+      return
+    }
+    globalThis.sessionStorage.removeItem(taskDraftKey)
   } catch {
+    renderDraftConfirmBox()
     return
   }
-  const draft = parseTaskDraft(raw)
-  if (!draft) return
-  if (draft.task) quickIntent.value = draft.task
-  if (draft.paths.length) scope.paths = draft.paths
-  if (draft.checks.length) scope.checks = draft.checks
-  growComposer()
-  syncComposer()
-  showTaskDraftNote(draft)
-  if (!quickIntent.disabled) quickIntent.focus()
-  announce("Task draft from chat added to the composer. Review it, then start the run.")
+  const evaluated = evaluateTaskDraft(raw, draftProjectKey(project.repository, route.project))
+  if (!evaluated.ok) {
+    if (evaluated.reason === "project_mismatch") {
+      showLaunchError("Ignored a saved chat draft from a different project workspace.")
+      announce("Ignored a saved chat draft from a different project workspace.")
+    }
+    renderDraftConfirmBox()
+    return
+  }
+  const draft = evaluated.draft
+  const hasUnsentEdits = Boolean(quickIntent.value.trim() || scope.paths.length || scope.checks.length)
+  const differsFromComposer =
+    quickIntent.value.trim() !== draft.task ||
+    scope.paths.join("\n") !== draft.paths.join("\n") ||
+    scope.checks.join("\n") !== draft.checks.join("\n")
+  if (hasUnsentEdits && differsFromComposer) {
+    draftState.pendingOverwrite = draft
+    renderDraftConfirmBox()
+    announce("A chat task draft is ready. Choose whether to replace your current unsubmitted edits.")
+    return
+  }
+  commitIncomingDraft(draft)
 }
 
-function showTaskDraftNote(draft) {
-  byId("gov-draft-note")?.remove()
-  const note = node("p", undefined, "gov-draft-note")
-  note.id = "gov-draft-note"
-  note.setAttribute("role", "status")
-  note.append(icon("info"), node("span", "Draft from your chat. Check the task, paths and checks, then start the run."))
-  if (draft.chatId) {
-    const back = node("button", "Back to chat", "gov-link")
-    back.type = "button"
-    back.addEventListener("click", () => navigate(new URLSearchParams({ chat: draft.chatId }).toString()))
-    note.append(back)
+function commitIncomingDraft(draft) {
+  showLaunchError("")
+  quickIntent.value = draft.task
+  scope.paths = [...draft.paths]
+  scope.checks = [...draft.checks]
+  draftState.active = true
+  draftState.chatId = draft.chatId
+  draftState.projectKey = draft.projectKey ?? draftProjectKey(project?.repository, route.project)
+  draftState.pathsConfirmed = false
+  draftState.checksConfirmed = false
+  draftState.pendingOverwrite = undefined
+  growComposer()
+  syncComposer()
+  if (!quickIntent.disabled) quickIntent.focus()
+  announce("Editable task draft from chat added. Confirm allowed paths and verification checks before starting.")
+}
+
+function clearDraftState() {
+  draftState.active = false
+  draftState.chatId = undefined
+  draftState.projectKey = undefined
+  draftState.pathsConfirmed = false
+  draftState.checksConfirmed = false
+  draftState.pendingOverwrite = undefined
+}
+
+function renderDraftConfirmBox() {
+  const box = byId("draft-confirm-box")
+  if (!box) return
+  const visible = draftState.active || Boolean(draftState.pendingOverwrite)
+  box.hidden = !visible
+  if (!visible) return
+
+  const repoName = projectDisplayName(project?.repository)
+  const meta = byId("draft-banner-meta")
+  if (meta) {
+    meta.textContent = `${repoName ? `Project-bound to ${repoName}` : "Project-bound"} · Paths and checks require explicit confirmation before starting.`
   }
-  byId("quick-task").before(note)
+  const backBtn = byId("draft-back-chat")
+  if (backBtn) backBtn.hidden = !draftState.chatId
+
+  const overwrite = byId("draft-overwrite-prompt")
+  if (overwrite) overwrite.hidden = !draftState.pendingOverwrite
+
+  const grid = byId("draft-confirm-grid")
+  if (grid) grid.hidden = !draftState.active
+  if (!draftState.active) return
+
+  const syncRow = (mode, values, confirmed) => {
+    const check = byId(`confirm-${mode}`)
+    const status = byId(`confirm-${mode}-status`)
+    const preview = byId(`confirm-${mode}-preview`)
+    const row = byId(`confirm-${mode}-row`)
+    const hasValues = values.length > 0
+    if (check) {
+      check.disabled = !hasValues || startingTask
+      check.checked = hasValues && confirmed
+    }
+    if (status) {
+      status.dataset.confirmed = hasValues && confirmed ? "true" : "false"
+      status.textContent = hasValues && confirmed ? "Confirmed" : hasValues ? "Unconfirmed" : "Required"
+    }
+    if (row) row.dataset.confirmed = hasValues && confirmed ? "true" : "false"
+    if (preview) {
+      preview.textContent = hasValues
+        ? values.join(", ")
+        : mode === "paths"
+          ? "Add allowed paths before confirming"
+          : "Add verification checks before confirming"
+    }
+  }
+  syncRow("paths", scope.paths, draftState.pathsConfirmed)
+  syncRow("checks", scope.checks, draftState.checksConfirmed)
 }
 
 function showChat() {
@@ -2744,7 +2823,12 @@ async function loadProject() {
     project = undefined
   }
   projectLoaded = true
-  chat.setProject(project)
+  const currentProjectKey = draftProjectKey(project?.repository, route.project)
+  if (draftState.active && draftState.projectKey && currentProjectKey !== draftState.projectKey) {
+    clearDraftState()
+  }
+  chat.setProject(project, route.project)
+  if (conversation.dataset.mode === "new") applyTaskDraft()
   syncComposer()
   const name = projectDisplayName(project?.repository)
   syncProjectContext(selectedRun)
@@ -2795,8 +2879,26 @@ const quickSubmit = byId("quick-submit")
 const scopePopover = byId("scope-popover")
 const scopeInput = byId("scope-input")
 const scope = { paths: [], checks: [] }
+const draftState = {
+  active: false,
+  chatId: undefined,
+  projectKey: undefined,
+  pathsConfirmed: false,
+  checksConfirmed: false,
+  pendingOverwrite: undefined,
+}
 let scopeMode = "paths"
 let scopeTrigger
+
+function setScope(mode, values) {
+  const next = [...values]
+  const changed = next.join("\n") !== scope[mode].join("\n")
+  scope[mode] = next
+  if (changed && draftState.active) {
+    if (mode === "paths") draftState.pathsConfirmed = false
+    if (mode === "checks") draftState.checksConfirmed = false
+  }
+}
 
 const scopeCopy = {
   paths: {
@@ -2850,6 +2952,10 @@ function missingForLaunch() {
   if (!scope.paths.length) missing.push("paths")
   if (!scope.checks.length) missing.push("checks")
   if (quickWorker.value === "antigravity" && !quickModel.value) missing.push("model")
+  if (draftState.active) {
+    if (scope.paths.length && !draftState.pathsConfirmed) missing.push("confirm-paths")
+    if (scope.checks.length && !draftState.checksConfirmed) missing.push("confirm-checks")
+  }
   return missing
 }
 
@@ -2872,10 +2978,20 @@ function syncComposer() {
     chip.setAttribute("aria-label", `${scopeCopy[mode].title}: ${values.length ? values.join(", ") : "none yet"}. Edit`)
   }
   const blocked = !projectLoaded || Boolean(blocker)
-  for (const control of ["quick-intent", "template-toggle", "paths-chip", "checks-chip", "quick-worker", "quick-model"])
+  for (const control of [
+    "quick-intent",
+    "template-toggle",
+    "paths-chip",
+    "checks-chip",
+    "quick-worker",
+    "quick-model",
+    "edit-paths-btn",
+    "edit-checks-btn",
+  ])
     byId(control).disabled = blocked || startingTask
   const missing = missingForLaunch()
   quickSubmit.disabled = blocked || startingTask || missing.length > 0
+  renderDraftConfirmBox()
   const hint = byId("composer-hint")
   if (startingTask) hint.textContent = "Starting…"
   else if (blocked) hint.textContent = ""
@@ -2885,10 +3001,12 @@ function syncComposer() {
       paths: "allowed paths",
       checks: "verification checks",
       model: "a model",
+      "confirm-paths": "confirmation for allowed paths",
+      "confirm-checks": "confirmation for verification checks",
     }
     const required = missing.map((field) => labels[field])
     hint.textContent = required.length
-      ? `Add ${new Intl.ListFormat("en").format(required)} to start.`
+      ? `${missing.every((f) => f.startsWith("confirm-")) ? "Confirm" : "Add"} ${new Intl.ListFormat("en").format(required)} to start.`
       : "Enter to start"
   }
   speakComposerHint(hint.textContent)
@@ -2970,7 +3088,8 @@ async function runPreflight() {
     )
     return
   }
-  if (missingForLaunch().length) {
+  const preflightMissing = missingForLaunch().filter((item) => item !== "confirm-paths" && item !== "confirm-checks")
+  if (preflightMissing.length) {
     preflightKey = undefined
     renderPreflight("Add a task, paths and checks", (body) =>
       body.append(node("p", "The preflight shows the plan, likely writes and approvals before you start.", "gov-note")),
@@ -3116,7 +3235,7 @@ function openScope(mode, { reason = false } = {}) {
 
 function closeScope({ save = true, focusTrigger = true } = {}) {
   if (scopePopover.hidden) return
-  if (save) scope[scopeMode] = lines(scopeInput.value)
+  if (save) setScope(scopeMode, lines(scopeInput.value))
   scopePopover.hidden = true
   for (const name of ["paths", "checks"]) byId(`${name}-chip`).setAttribute("aria-expanded", "false")
   syncComposer()
@@ -3174,7 +3293,8 @@ scopePopover.addEventListener("keydown", (event) => {
 })
 document.addEventListener("pointerdown", (event) => {
   if (scopePopover.hidden) return
-  if (scopePopover.contains(event.target) || event.target.closest?.(".tray-chip")) return
+  if (scopePopover.contains(event.target) || event.target.closest?.(".tray-chip, #edit-paths-btn, #edit-checks-btn"))
+    return
   closeScope({ focusTrigger: false })
 })
 
@@ -3209,8 +3329,8 @@ function setTemplateMenu(open) {
 function applyTemplate(template) {
   setTemplateMenu(false)
   quickIntent.value = template.task
-  scope.paths = [...template.paths]
-  scope.checks = [...template.checks]
+  setScope("paths", template.paths)
+  setScope("checks", template.checks)
   showLaunchError("")
   growComposer()
   syncComposer()
@@ -3240,8 +3360,11 @@ async function launchTask() {
     const result = await response.json().catch(() => null)
     if (!response.ok) throw new Error(result?.error || `DAX could not start the task (HTTP ${response.status}).`)
     writeRecent(addRecentScope(readRecent(), scope))
-    byId("gov-draft-note")?.remove()
+    clearDraftState()
+    scope.paths = []
+    scope.checks = []
     quickIntent.value = ""
+    renderDraftConfirmBox()
     growComposer()
     toast("Task started")
     navigate(new URLSearchParams({ run: result.runId }).toString())
@@ -3252,6 +3375,39 @@ async function launchTask() {
     syncComposer()
   }
 }
+
+byId("confirm-paths").addEventListener("change", (event) => {
+  draftState.pathsConfirmed = Boolean(event.target.checked && scope.paths.length)
+  showLaunchError("")
+  syncComposer()
+})
+byId("confirm-checks").addEventListener("change", (event) => {
+  draftState.checksConfirmed = Boolean(event.target.checked && scope.checks.length)
+  showLaunchError("")
+  syncComposer()
+})
+byId("edit-paths-btn").addEventListener("click", () => openScope("paths"))
+byId("edit-checks-btn").addEventListener("click", () => openScope("checks"))
+byId("draft-back-chat").addEventListener("click", () => {
+  if (draftState.chatId) navigate(new URLSearchParams({ chat: draftState.chatId }).toString())
+})
+byId("draft-discard").addEventListener("click", () => {
+  clearDraftState()
+  quickIntent.value = ""
+  scope.paths = []
+  scope.checks = []
+  showLaunchError("")
+  growComposer()
+  syncComposer()
+  if (!quickIntent.disabled) quickIntent.focus()
+})
+byId("draft-replace-btn").addEventListener("click", () => {
+  if (draftState.pendingOverwrite) commitIncomingDraft(draftState.pendingOverwrite)
+})
+byId("draft-keep-btn").addEventListener("click", () => {
+  draftState.pendingOverwrite = undefined
+  renderDraftConfirmBox()
+})
 
 quickIntent.addEventListener("input", () => {
   growComposer()
@@ -3269,6 +3425,16 @@ quickIntent.addEventListener("keydown", (event) => {
   if (missing.includes("model")) {
     showLaunchError("Choose an Antigravity model to start this task.")
     quickModel.focus()
+    return
+  }
+  if (missing.includes("confirm-paths")) {
+    showLaunchError("Confirm allowed write paths before starting this draft.")
+    byId("confirm-paths").focus()
+    return
+  }
+  if (missing.includes("confirm-checks")) {
+    showLaunchError("Confirm verification checks before starting this draft.")
+    byId("confirm-checks").focus()
     return
   }
   byId("quick-task").requestSubmit()
@@ -3639,9 +3805,11 @@ globalThis.addEventListener("popstate", () => {
     loadedProjectId = route.project
     project = undefined
     projectLoaded = false
+    clearDraftState()
     syncProjectContext(selectedRun)
     syncProjectNavigationUrls()
     loadProject()
+    chat.setProject(undefined, route.project)
     chat.refresh()
   }
   load()

@@ -124,3 +124,21 @@ test("builder workspace removes duplicate sidebar section links and provides cal
   expect(css).toContain(".gov-cli-disclosure")
   expect(css).toContain(".home-suggest-chip")
 })
+
+test("conversation-to-draft continuity renders editable project-bound draft confirmation controls", () => {
+  for (const id of [
+    "chat-handoff",
+    "draft-confirm-box",
+    "draft-overwrite-prompt",
+    "confirm-paths",
+    "confirm-checks",
+    "confirm-paths-status",
+    "confirm-checks-status",
+    "edit-paths-btn",
+    "edit-checks-btn",
+  ]) {
+    expect(html).toContain(`id="${id}"`)
+  }
+  expect(css).toContain(".chat-handoff")
+  expect(css).toContain('.draft-state-pill[data-confirmed="true"]')
+})

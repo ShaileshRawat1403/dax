@@ -298,6 +298,7 @@
                 </div>
                 <div id="chat-messages"></div>
                 <p id="chat-progress" class="chat-progress" role="status" hidden></p>
+                <div id="chat-handoff" class="chat-handoff" hidden></div>
               </section>
               <div id="notice" class="notice" role="status" tabindex="-1">
                 <div class="skeleton-thread" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -410,6 +411,60 @@
               <div id="chat-failure" class="launch-error chat-failure" role="alert" hidden></div>
             </div>
             <div id="task-dock" class="composer-dock">
+              <section id="draft-confirm-box" class="draft-confirm-box" aria-labelledby="draft-confirm-title" hidden>
+                <div id="gov-draft-note" class="gov-draft-note">
+                  <svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>
+                  <div class="draft-banner-copy">
+                    <strong id="draft-confirm-title">Editable draft from chat</strong>
+                    <span id="draft-banner-meta">Project-bound · Paths and checks require confirmation.</span>
+                  </div>
+                  <div class="draft-banner-actions">
+                    <button id="draft-back-chat" class="text-button" type="button" hidden>← Back to chat</button>
+                    <button id="draft-discard" class="text-button" type="button">Clear draft</button>
+                  </div>
+                </div>
+                <div id="draft-overwrite-prompt" class="draft-overwrite" role="status" hidden>
+                  <p id="draft-overwrite-text">
+                    You have unsubmitted edits in the task composer. Replace them with the draft from chat?
+                  </p>
+                  <div class="draft-overwrite-actions">
+                    <button id="draft-replace-btn" class="button primary" type="button">Replace with chat draft</button>
+                    <button id="draft-keep-btn" class="button" type="button">Keep current edits</button>
+                  </div>
+                </div>
+                <div id="draft-confirm-grid" class="draft-confirm-grid">
+                  <div id="confirm-paths-row" class="draft-confirm-row">
+                    <label class="draft-confirm-check" for="confirm-paths">
+                      <input id="confirm-paths" type="checkbox" />
+                      <span class="draft-confirm-label">
+                        <strong>Confirm allowed write paths</strong>
+                        <span id="confirm-paths-status" class="pill draft-state-pill" data-confirmed="false"
+                          >Unconfirmed</span
+                        >
+                      </span>
+                    </label>
+                    <div class="draft-confirm-detail">
+                      <code id="confirm-paths-preview">None selected</code>
+                      <button id="edit-paths-btn" class="text-button" type="button">Edit paths</button>
+                    </div>
+                  </div>
+                  <div id="confirm-checks-row" class="draft-confirm-row">
+                    <label class="draft-confirm-check" for="confirm-checks">
+                      <input id="confirm-checks" type="checkbox" />
+                      <span class="draft-confirm-label">
+                        <strong>Confirm verification checks</strong>
+                        <span id="confirm-checks-status" class="pill draft-state-pill" data-confirmed="false"
+                          >Unconfirmed</span
+                        >
+                      </span>
+                    </label>
+                    <div class="draft-confirm-detail">
+                      <code id="confirm-checks-preview">None selected</code>
+                      <button id="edit-checks-btn" class="text-button" type="button">Edit checks</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
               <form id="quick-task" class="composer" aria-labelledby="composer-label">
                 <label id="composer-label" class="visually-hidden" for="quick-intent">Describe a new task</label>
                 <textarea

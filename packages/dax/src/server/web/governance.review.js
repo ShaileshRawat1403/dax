@@ -470,6 +470,23 @@ export function runPhases(run) {
 
 export const taskDraftKey = "dax:task-draft"
 
+/**
+ * Deterministic, browser-safe project binding token derived from route project ID
+ * or repository identifier so raw filesystem paths stay out of session storage.
+ */
+export function draftProjectKey(repository, routeProject) {
+  const cleanRoute = typeof routeProject === "string" ? routeProject.trim() : ""
+  const cleanRepo = typeof repository === "string" ? repository.trim() : ""
+  const seed = cleanRoute ? `route:${cleanRoute}` : cleanRepo ? `repo:${cleanRepo}` : ""
+  if (!seed) return undefined
+  let hash = 0x811c9dc5
+  for (let index = 0; index < seed.length; index++) {
+    hash ^= seed.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `proj_${(hash >>> 0).toString(16).padStart(8, "0")}`
+}
+
 function cleanList(value, maxItems, maxLength) {
   if (!Array.isArray(value)) return []
   return [
@@ -483,23 +500,125 @@ function cleanList(value, maxItems, maxLength) {
 }
 
 /**
- * Reads a task draft that chat left in session storage:
- * { task, paths, checks, chatId }. Anything malformed is dropped; limits
- * match what the server accepts for a task.
+ * Reads and validates a task draft left by chat, distinguishing malformed data
+ * from cross-project mismatches when `expectedProjectKey` is supplied.
  */
-export function parseTaskDraft(raw) {
-  if (typeof raw !== "string" || !raw || raw.length > 200_000) return undefined
+export function evaluateTaskDraft(raw, expectedProjectKey) {
+  if (typeof raw !== "string" || !raw) return { ok: false, reason: "empty" }
+  if (raw.length > 200_000) return { ok: false, reason: "malformed" }
   let value
   try {
     value = JSON.parse(raw)
   } catch {
-    return undefined
+    return { ok: false, reason: "malformed" }
   }
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { ok: false, reason: "malformed" }
   const task = typeof value.task === "string" ? value.task.trim().slice(0, 20_000) : ""
   const paths = cleanList(value.paths, 100, 512)
   const checks = cleanList(value.checks, 20, 512)
-  if (!task && !paths.length && !checks.length) return undefined
+  if (!task && !paths.length && !checks.length) return { ok: false, reason: "malformed" }
   const chatId = typeof value.chatId === "string" && safeId.test(value.chatId) ? value.chatId : undefined
-  return { task, paths, checks, chatId }
+  const projectKey =
+    typeof value.projectKey === "string" && value.projectKey.trim()
+      ? value.projectKey.trim().slice(0, 128)
+      : undefined
+  const expected = typeof expectedProjectKey === "string" ? expectedProjectKey.trim() : ""
+  if (expected && projectKey !== expected) return { ok: false, reason: "project_mismatch" }
+  const createdAt =
+    typeof value.createdAt === "number" && Number.isFinite(value.createdAt) ? value.createdAt : undefined
+  const draft = { task, paths, checks, chatId }
+  if (projectKey !== undefined) draft.projectKey = projectKey
+  if (createdAt !== undefined) draft.createdAt = createdAt
+  return { ok: true, draft }
+}
+
+/**
+ * Reads a task draft that chat left in session storage:
+ * { task, paths, checks, chatId }. Anything malformed or bound to another
+ * project (when `expectedProjectKey` is provided) is dropped.
+ */
+export function parseTaskDraft(raw, expectedProjectKey) {
+  const evaluated = evaluateTaskDraft(raw, expectedProjectKey)
+  return evaluated.ok ? evaluated.draft : undefined
+}
+
+const checkCommandPattern =
+  /^(?:bun\s+(?:test|run\b)|npm\s+(?:test|run\b)|pnpm\s+(?:test|run\b)|yarn\s+(?:test|run\b)|vitest|jest|pytest|cargo\s+test|go\s+test|tsc\b)/i
+
+function isSafeRelativeCandidatePath(token) {
+  if (!token || token.length > 260) return false
+  if (/\s/.test(token) || token.includes("://") || token.includes("..")) return false
+  if (token.startsWith("/") || token.startsWith("~") || token.startsWith("-")) return false
+  if (!token.includes("/")) return false
+  const cleaned = token.replace(/^\.\//, "").replace(/[.,:;!?)]+$/, "")
+  return /^[A-Za-z0-9_.*-]+(?:\/[A-Za-z0-9_.*-]+)+$/.test(cleaned)
+}
+
+/**
+ * Constructs an editable, project-bound task draft from conversation turns.
+ * Proposed paths and checks are hints only and still require explicit operator
+ * confirmation before any governed run can be launched.
+ * @param {{
+ *   chatId?: string,
+ *   projectKey?: string,
+ *   title?: string,
+ *   messages?: Array<{ role?: string, failed?: boolean, completed?: boolean, text?: string[] }>,
+ * }} [options]
+ */
+export function buildChatTaskDraft({ chatId, projectKey, title, messages = [] } = {}) {
+  const safeMessages = Array.isArray(messages) ? messages : []
+  const assistantTexts = []
+  const userTexts = []
+  for (const message of safeMessages) {
+    if (!message || message.failed) continue
+    const joined = Array.isArray(message.text) ? message.text.filter(Boolean).join("\n").trim() : ""
+    if (!joined) continue
+    if (message.role === "assistant") assistantTexts.push(joined)
+    else if (message.role === "user") userTexts.push(joined)
+  }
+
+  const allText = [...assistantTexts, ...userTexts].join("\n")
+  const paths = []
+  const checks = []
+  for (const match of allText.matchAll(/`([^`\n]{2,260})`/g)) {
+    const token = match[1].trim()
+    if (!token) continue
+    if (checkCommandPattern.test(token)) checks.push(token)
+    else if (isSafeRelativeCandidatePath(token)) paths.push(token.replace(/^\.\//, "").replace(/[.,:;!?)]+$/, ""))
+  }
+
+  const cleanTitle = typeof title === "string" ? title.trim() : ""
+  const lastAssistant = assistantTexts.at(-1) ?? ""
+  const numberedSteps = lastAssistant
+    .split("\n")
+    .filter((line) => /^\s*\d+[.)]\s+/.test(line))
+    .map((line) => line.replace(/`([^`]+)`/g, "$1").trim())
+  const lastUser = userTexts.at(-1) ?? ""
+
+  let task
+  if (numberedSteps.length) {
+    const lead = cleanTitle && !cleanTitle.startsWith("Chat") ? `${cleanTitle}\n` : ""
+    task = `${lead}${numberedSteps.join("\n")}`.trim()
+  } else if (lastUser && lastAssistant) {
+    const summaryLine =
+      lastAssistant
+        .split("\n")
+        .map((line) => line.trim())
+        .find(Boolean) ?? ""
+    task = `${lastUser}\n\n${summaryLine}`.trim()
+  } else {
+    task = (lastUser || lastAssistant || cleanTitle).trim()
+  }
+
+  const safeChatId = typeof chatId === "string" && safeId.test(chatId) ? chatId : undefined
+  const cleanProjectKey =
+    typeof projectKey === "string" && projectKey.trim() ? projectKey.trim().slice(0, 128) : undefined
+  return {
+    task: task.slice(0, 20_000),
+    paths: cleanList(paths, 100, 512),
+    checks: cleanList(checks, 20, 512),
+    ...(safeChatId ? { chatId: safeChatId } : {}),
+    ...(cleanProjectKey ? { projectKey: cleanProjectKey } : {}),
+    createdAt: Date.now(),
+  }
 }
