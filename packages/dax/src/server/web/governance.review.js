@@ -91,9 +91,19 @@ export function checkStanding(verification) {
 
 const shortWords = { "could not run": "errored", "was skipped": "skipped", "has no result": "without a result" }
 
+function normalizeApprovalStatus(status) {
+  const value = typeof status === "string" ? status.trim().toLowerCase() : ""
+  if (value === "pending") return "pending"
+  if (value === "approved") return "approved"
+  if (value === "rejected" || value === "denied") return "rejected"
+  return "unknown"
+}
+
 /** The pending approvals of a run, oldest first as DAX recorded them. */
 export function pendingApprovals(run) {
-  return (run?.approvals ?? []).filter((item) => item.status === "pending")
+  return (Array.isArray(run?.approvals) ? run.approvals : []).filter(
+    (item) => normalizeApprovalStatus(item?.status) === "pending",
+  )
 }
 
 /**
@@ -110,10 +120,10 @@ export function summarizeApprovals(run) {
   let rejectedCount = 0
   let unknownCount = 0
   for (const item of approvals) {
-    const itemStatus = item?.status
+    const itemStatus = normalizeApprovalStatus(item?.status)
     if (itemStatus === "pending") pendingCount += 1
     else if (itemStatus === "approved") approvedCount += 1
-    else if (itemStatus === "rejected" || itemStatus === "denied") rejectedCount += 1
+    else if (itemStatus === "rejected") rejectedCount += 1
     else unknownCount += 1
   }
   const status = !total
@@ -368,7 +378,7 @@ const phaseLabels = {
 
 /** The run state in plain words, following the TUI's authority strip. */
 export function runStateLabel(run) {
-  const pending = run?.approvals?.some((approval) => approval.status === "pending")
+  const approvals = summarizeApprovals(run)
   switch (run?.status) {
     case "created":
     case "compiled":
@@ -378,7 +388,10 @@ export function runStateLabel(run) {
     case "running":
       return "Running"
     case "waiting_approval":
-      return pending ? "Waiting for your decision" : "Waiting for approval"
+      if (approvals.pendingCount > 0) return "Waiting for your decision"
+      if (approvals.rejectedCount > 0) return "Denied"
+      if (approvals.unknownCount > 0) return "Approval status unknown"
+      return "Waiting for approval"
     case "completed":
       return run.completion?.proof === "pass" && !run.completion?.integrityWarning
         ? "Completed, proven"
@@ -422,13 +435,15 @@ export function runPhases(run) {
       ? "upcoming"
       : pendingApproval && status !== "failed" && status !== "cancelled"
         ? "current"
-        : status === "completed" && !checksFailed && !denied && approvals.status !== "unknown"
-          ? "done"
-          : terminal
-            ? checksFailed || denied || approvals.status === "unknown" || status === "failed" || status === "cancelled"
-              ? "failed"
-              : "done"
-            : "current",
+        : denied || approvals.status === "unknown"
+          ? "failed"
+          : status === "completed" && !checksFailed
+            ? "done"
+            : terminal
+              ? checksFailed || status === "failed" || status === "cancelled"
+                ? "failed"
+                : "done"
+              : "current",
     complete: status === "completed" ? "done" : terminal ? "skipped" : "upcoming",
   }
   const current = phaseNames.find((name) => state[name] === "current" || state[name] === "failed")

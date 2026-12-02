@@ -616,3 +616,60 @@ test("projectDisplayName extracts browser-safe repository basenames cleanly", ()
   expect(model.projectDisplayName("", "Fallback")).toBe("Fallback")
   expect(model.projectDisplayName(undefined, "")).toBe("")
 })
+
+test("resolveRunReviewView preserves explicit selections across both polling intervals and run switches", () => {
+  // Unvisited pending run opens Approval initially
+  expect(
+    model.resolveRunReviewView({
+      runChanged: true,
+      pendingApproval: true,
+      checksFailed: true,
+    }),
+  ).toBe("approval")
+
+  // User clicks Changes; 5s fast poll and 30s slow poll keep explicit selection even as run state changes
+  expect(
+    model.resolveRunReviewView({
+      runChanged: false,
+      routeView: "changes",
+      savedView: "changes",
+      chosenView: "changes",
+      currentView: "changes",
+      pendingApproval: true,
+      checksFailed: true,
+    }),
+  ).toBe("changes")
+  expect(
+    model.resolveRunReviewView({
+      runChanged: false,
+      savedView: "changes",
+      currentView: "changes",
+      pendingApproval: false,
+      checksFailed: true,
+    }),
+  ).toBe("changes")
+
+  // Switching to an unvisited pending Run B resets to Approval
+  expect(
+    model.resolveRunReviewView({
+      runChanged: true,
+      savedView: undefined,
+      chosenView: undefined,
+      currentView: "changes",
+      pendingApproval: true,
+      checksFailed: false,
+    }),
+  ).toBe("approval")
+
+  // Navigating back via browser history to Run A restores its saved tab
+  expect(
+    model.resolveRunReviewView({
+      runChanged: true,
+      routeView: "changes",
+      savedView: "changes",
+      currentView: "approval",
+      pendingApproval: true,
+      checksFailed: false,
+    }),
+  ).toBe("changes")
+})

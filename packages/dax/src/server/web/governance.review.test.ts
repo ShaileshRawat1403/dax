@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import * as governance from "./governance.review.js"
+import * as model from "./model.review.js"
 
 const runId = "ses_review123"
 const approvalId = "apr_review"
@@ -540,4 +541,91 @@ test("runPhases reflects multi-approval pending, rejected, and unknown states ac
   expect(mixedUnknown.phases.find((phase: { name: string }) => phase.name === "verifying")).toMatchObject({
     state: "failed",
   })
+})
+
+test("approval aggregation helpers cannot diverge across empty, unknown, pending, denied, and approved combinations", () => {
+  const cases = [
+    { name: "empty", status: "completed", approvals: [] },
+    { name: "waiting empty", status: "waiting_approval", approvals: [] },
+    { name: "single unknown", status: "running", approvals: [{ approvalId: "a1", status: undefined }] },
+    { name: "single pending", status: "waiting_approval", approvals: [{ approvalId: "a1", status: " Pending " }] },
+    { name: "single denied", status: "failed", approvals: [{ approvalId: "a1", status: " DENIED " }] },
+    { name: "single rejected", status: "failed", approvals: [{ approvalId: "a1", status: "rejected" }] },
+    { name: "single approved", status: "completed", approvals: [{ approvalId: "a1", status: "approved" }] },
+    {
+      name: "approved + pending",
+      status: "waiting_approval",
+      approvals: [
+        { approvalId: "a1", status: "approved" },
+        { approvalId: "a2", status: "pending" },
+      ],
+    },
+    {
+      name: "approved + denied",
+      status: "failed",
+      approvals: [
+        { approvalId: "a1", status: "approved" },
+        { approvalId: "a2", status: "denied" },
+      ],
+    },
+    {
+      name: "approved + unknown",
+      status: "completed",
+      approvals: [
+        { approvalId: "a1", status: "approved" },
+        { approvalId: "a2", status: "mystery_state" },
+      ],
+    },
+    {
+      name: "denied + pending",
+      status: "waiting_approval",
+      approvals: [
+        { approvalId: "a1", status: "denied" },
+        { approvalId: "a2", status: "pending" },
+      ],
+    },
+    {
+      name: "denied + unknown",
+      status: "failed",
+      approvals: [
+        { approvalId: "a1", status: "rejected" },
+        { approvalId: "a2", status: null },
+      ],
+    },
+  ]
+
+  for (const item of cases) {
+    const candidate = run({
+      status: item.status,
+      activity: [{ eventType: "execution_started" }, { eventType: "approval_requested" }],
+      approvals: item.approvals,
+    })
+    const govSummary = governance.summarizeApprovals(candidate)
+    const modelSummary = model.summarizeRunApprovals(candidate.approvals)
+    expect(modelSummary, item.name).toEqual(govSummary)
+
+    const phases = governance.runPhases(candidate)
+    const verifying = phases.phases.find((phase: { name: string }) => phase.name === "verifying")
+    const milestone = model.milestones(candidate).find((step: { key: string }) => step.key === "review")
+    const summary = model.runSummary(candidate)
+    const stateLabel = governance.runStateLabel(candidate)
+
+    if (govSummary.pendingCount > 0) {
+      expect(verifying?.state, item.name).toBe("current")
+      expect(milestone?.state, item.name).toBe("current")
+      if (item.status === "waiting_approval") {
+        expect(summary.title, item.name).toBe("Ready for your review")
+        expect(stateLabel, item.name).toBe("Waiting for your decision")
+      }
+    } else if (govSummary.rejectedCount > 0) {
+      expect(verifying?.state, item.name).toBe("failed")
+      expect(milestone?.state, item.name).toBe("failed")
+    } else if (govSummary.unknownCount > 0) {
+      expect(verifying?.state, item.name).toBe("failed")
+      expect(milestone?.label, item.name).toBe("Review status unknown")
+    } else if (govSummary.status === "approved" && item.status === "completed") {
+      expect(verifying?.state, item.name).toBe("done")
+      expect(milestone?.state, item.name).toBe("done")
+    }
+  }
 })

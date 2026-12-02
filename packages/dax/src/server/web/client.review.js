@@ -5,7 +5,6 @@ import {
   checkSummary,
   clampPane,
   createLatest,
-  defaultReviewView,
   diffTotals,
   eventLabels,
   formatClock,
@@ -24,6 +23,7 @@ import {
   projectDisplayName,
   readPaneWidths,
   rankCommands,
+  resolveRunReviewView,
   reviewProjectUrl,
   reviewViews,
   runSummary,
@@ -140,6 +140,7 @@ const sections = {
   },
 }
 let route = readRoute()
+let loadedProjectId = route.project
 
 function readRoute() {
   const params = new URLSearchParams(location.search)
@@ -150,12 +151,14 @@ function readRoute() {
   const chatId = params.get("chat") || undefined
   const requestedView = params.get("view")
   const view = reviewViews.includes(requestedView) ? requestedView : undefined
+  const project = params.get("project") || undefined
   return {
     run,
     fresh,
     section,
     chatId,
     view,
+    project,
     skills: section === "plugins" && params.has("skills"),
     chatScreen: !run && !fresh && !section && !params.has("runs"),
   }
@@ -177,17 +180,28 @@ function syncProjectContext(run) {
   const repository = byId("repository")
   if (repository) {
     repository.textContent = name
-    repository.title = repo
+    repository.title = name ? `Repository: ${name}` : ""
     repository.hidden = !name
   }
+  const fallbackName = projectDisplayName(project?.repository || "")
   for (const id of ["chat-project", "section-project"]) {
     const badgeElement = byId(id)
     if (!badgeElement) continue
-    const fallbackName = projectDisplayName(project?.repository || "")
     badgeElement.textContent = fallbackName
-    badgeElement.title = project?.repository || ""
+    badgeElement.title = fallbackName ? `Repository: ${fallbackName}` : ""
     badgeElement.hidden = !fallbackName
   }
+}
+
+function syncProjectNavigationUrls() {
+  for (const link of document.querySelectorAll("[data-composer-route], .workspace-sections a, [data-workspace-section]")) {
+    const rawHref = link.getAttribute("href")
+    if (!rawHref) continue
+    const cleanPath = rawHref.replace(/([?&])project=[^&]*&?/g, "$1").replace(/[?&]$/, "")
+    link.href = reviewProjectUrl(cleanPath, route.project)
+  }
+  const launch = byId("launch-workspace-link")
+  if (launch) launch.href = reviewProjectUrl("/review", route.project)
 }
 
 function focusRouteTarget(target) {
@@ -1109,9 +1123,9 @@ function renderBriefBody(block, brief) {
   block.append(...briefCommands(brief, key))
 }
 
-function renderRunState(run) {
+function renderRunState(run, approvalSummary = summarizeApprovals(run)) {
   const card = byId("run-state")
-  const summary = runSummary(run)
+  const summary = runSummary(run, approvalSummary)
   card.replaceChildren()
   card.dataset.tone = summary.tone
   const mark = node("span", undefined, "state-mark")
@@ -1159,10 +1173,10 @@ function renderRunState(run) {
   if (actions.childElementCount) card.append(actions)
 }
 
-function renderActivity(run) {
+function renderActivity(run, approvalSummary = summarizeApprovals(run)) {
   const list = byId("milestones")
   list.replaceChildren()
-  for (const step of milestones(run)) {
+  for (const step of milestones(run, undefined, approvalSummary)) {
     const item = node("li", undefined, "milestone")
     item.dataset.state = step.state
     const mark = node("span", undefined, "milestone-mark")
@@ -1405,11 +1419,12 @@ function renderRun(run) {
   created.textContent = createdAt.text ? `Started ${createdAt.text}` : ""
   created.title = createdAt.title
   created.dateTime = run.createdAt
-  renderRunState(run)
+  const approvalSummary = summarizeApprovals(run)
+  renderRunState(run, approvalSummary)
   renderPhaseRail(run)
   renderDecisionBrief(run)
   renderSafeguards(run.safeguards)
-  renderActivity(run)
+  renderActivity(run, approvalSummary)
 
   const checks = checkSummary(run.verification)
   byId("change-count").textContent = String(run.changeCount)
@@ -1422,16 +1437,21 @@ function renderRun(run) {
       : checks.total
         ? "good"
         : ""
-  const approvalSummary = summarizeApprovals(run)
-  const pendingApproval = approvalSummary.pendingCount > 0
+  const pendingApproval = approvalSummary.pendingCount > 0 || (run.status === "waiting_approval" && approvalSummary.rejectedCount === 0 && approvalSummary.unknownCount === 0)
   byId("approval-dot").hidden = !pendingApproval
   byId("review-pane-dot").hidden = !pendingApproval
-  const reviewStatus = approvalSummary.status ?? (run.patch ? undefined : run.status)
-  const reviewStatusText = approvalSummary.status
-    ? approvalSummary.label
-    : reviewStatus
-      ? statusLabel(reviewStatus)
-      : ""
+  const reviewStatus =
+    approvalSummary.status === "approved" && run.status === "waiting_approval"
+      ? "pending"
+      : approvalSummary.status ?? (run.status === "waiting_approval" || !run.patch ? run.status : undefined)
+  const reviewStatusText =
+    approvalSummary.status === "approved" && run.status === "waiting_approval"
+      ? "Waiting for approval"
+      : approvalSummary.status
+        ? approvalSummary.label
+        : reviewStatus
+          ? statusLabel(reviewStatus)
+          : ""
   const statusBadge = reviewStatus ? badge(reviewStatus, reviewStatusText) : node("span", "", "pill")
   statusBadge.id = "review-status"
   statusBadge.hidden = !reviewStatus
@@ -1442,14 +1462,15 @@ function renderRun(run) {
   renderChecks(run.verification)
   renderApprovals(run)
   reviewedRunId = run.runId
-  const explicitView = route.view ?? selectedViews.get(run.runId) ?? (!runChanged ? chosenView : undefined)
-  const nextView = !runChanged
-    ? explicitView ?? currentView ?? defaultReviewView({ pendingApproval, checksFailed: Boolean(checks.failed) })
-    : defaultReviewView({
-        explicitView,
-        pendingApproval,
-        checksFailed: Boolean(checks.failed),
-      })
+  const nextView = resolveRunReviewView({
+    runChanged,
+    routeView: route.view,
+    savedView: selectedViews.get(run.runId),
+    chosenView,
+    currentView,
+    pendingApproval,
+    checksFailed: Boolean(checks.failed),
+  })
   showView(nextView)
   setReviewVisible(true)
   globalThis.requestAnimationFrame(syncTitleToggle)
@@ -2396,9 +2417,13 @@ async function load({ background = false } = {}) {
   const button = byId("refresh")
   const queueStatus = byId("queue-status")
   button.dataset.busy = "true"
-  if (wanted.chatScreen) showChat()
-  else if (wanted.section) showSection(wanted.section)
-  else if (conversation.dataset.mode === "chat") showNotice("Loading workspace…")
+  if (wanted.chatScreen) {
+    if (!background || conversation.dataset.mode !== "chat") showChat()
+  } else if (wanted.section) {
+    if (!background || conversation.dataset.mode !== "project") showSection(wanted.section)
+  } else if (conversation.dataset.mode === "chat") {
+    showNotice("Loading workspace…")
+  }
   try {
     let selected = wanted.run
     try {
@@ -2535,7 +2560,7 @@ function scheduleRefresh() {
   const run = conversation.dataset.mode === "run" ? selectedRun : undefined
   let delay
   if (activeStatuses.has(run?.status)) delay = 5_000
-  else if (run?.approvals?.some((approval) => approval.status === "pending")) {
+  else if (summarizeApprovals(run).pendingCount > 0 || run?.status === "waiting_approval") {
     if (waitingSince?.runId !== run.runId) waitingSince = { runId: run.runId, at: Date.now() }
     delay = waitingRefreshDelay(Date.now() - waitingSince.at)
   } else return
@@ -3497,8 +3522,18 @@ for (const link of document.querySelectorAll("[data-composer-route]")) {
 }
 byId("search-key").textContent = isMac ? "⌘K" : "Ctrl K"
 globalThis.addEventListener("popstate", () => {
+  const previousProject = loadedProjectId
   route = readRoute()
   pendingRouteFocus = true
+  if (route.project !== previousProject) {
+    loadedProjectId = route.project
+    project = undefined
+    projectLoaded = false
+    syncProjectContext(selectedRun)
+    syncProjectNavigationUrls()
+    loadProject()
+    chat.refresh()
+  }
   load()
 })
 globalThis.addEventListener("resize", () => {
