@@ -65,5 +65,3 @@ Single consolidated register for active technical debt, security-sensitive findi
 2. **Container & ARM64 Support Contract:** Confirm whether Docker/Railway is supported production infrastructure and whether ARM64 releases must bundle native Rust sidecars.
 3. **PocketFabric & Personal Assistant Scope:** PocketFabric ARM64 deployment and persistent personal-assistant capabilities remain **planned backlog items** (`PLANNED`). External workers (`bwrap`) remain unsupported/unverified on Android Linux chroot environments until namespace isolation is demonstrated; any initial PocketFabric deployment must assume a restricted Web/conversational capability profile unless proven otherwise.
 4. **Release Documentation Reconciliation:** Decide whether `RELEASE_GATES.md` remains archived at `v1.2.0` or becomes a living release ledger, and complete Phase 2 repairs flagged in [DOC_DRIFT_AUDIT.md](./architecture/DOC_DRIFT_AUDIT.md).
-EOF
-chmod 600 /Users/shaily/.gemini/antigravity/worktrees/dax/recover_deepseek_intelligence/docs/RISKS_AND_OPEN_DECISIONS.md
