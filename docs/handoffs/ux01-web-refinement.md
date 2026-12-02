@@ -1,9 +1,9 @@
 # UX01 Web Experience Refinement — Handoff & Review Package
 
-- **Repository / Worktree**: `/Users/shaily/.gemini/antigravity/worktrees/dax/ux01_experience_refinement`
+- **Repository / Worktree**: local Antigravity worktree (path omitted; removed at parking 2026-12-02)
 - **Branch**: `feat/ux01-experience`
 - **Baseline**: `integration/stabilization-2026-11` (`78f863ce`)
-- **Primary / S2 Checkout**: `/Users/dev/Work/dax` preserved untouched on `feat/s2-worker-reconciliation` (`0a50c439ca34e430c8e6d4bdd7b1a09d5b2e98c0`, clean working tree)
+- **Primary / S2 Checkout**: primary clone on `feat/s2-worker-reconciliation` (`0a50c439ca34e430c8e6d4bdd7b1a09d5b2e98c0`, clean working tree; path omitted)
 - **Risk Tier**: Tier 2 (web client state presentation, multi-approval governance aggregation, project-bound chat-to-task draft continuity) — prepared for independent Claude adversarial review before any push or merge
 - **Authoring Rule**: Pure browser presentation + client state only; **zero** edits to server routes, governance policy, execution authority, approval settlement, `inspector.review.ts`, CLI, TUI, SDK, or dependencies
 
