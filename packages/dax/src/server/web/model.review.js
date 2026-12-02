@@ -937,3 +937,232 @@ export function writePaneWidth(storage, pane, width) {
     return false
   }
 }
+
+/**
+ * Capability-grounded Home starting suggestions. Every prompt prefill requires
+ * `canChat`, every governed-task template route requires `canStartRuns`, and
+ * read-only workspaces receive only inspectable routes.
+ * @param {{
+ *   projectName?: string,
+ *   canChat?: boolean,
+ *   canStartRuns?: boolean,
+ *   pendingCount?: number,
+ *   latestRun?: { runId?: string, title?: string, status?: string } | undefined,
+ * }} options
+ * @returns {Array<{
+ *   id: string,
+ *   label: string,
+ *   kind: "prompt" | "route",
+ *   text?: string,
+ *   route?: string,
+ *   openTemplates?: boolean,
+ * }>}
+ */
+export function homeSuggestions({ projectName, canChat = false, canStartRuns = false, pendingCount = 0, latestRun } = {}) {
+  const name = typeof projectName === "string" && projectName.trim() ? projectName.trim() : "this repository"
+  const rawTitle = typeof latestRun?.title === "string" ? latestRun.title.trim() : ""
+  const shortTitle = rawTitle.length > 42 ? `${rawTitle.slice(0, 41).trimEnd()}…` : rawTitle
+
+  if (!canChat) {
+    /** @type {Array<{ id: string, label: string, kind: "route", route: string, openTemplates?: boolean }>} */
+    const readonlyItems = []
+    if (pendingCount > 0 && latestRun?.runId) {
+      readonlyItems.push({
+        id: "inspect-pending",
+        label: "Inspect pending run review",
+        kind: "route",
+        route: new URLSearchParams({ run: latestRun.runId }).toString(),
+      })
+    } else if (latestRun?.runId) {
+      readonlyItems.push({
+        id: "inspect-latest",
+        label: shortTitle ? `Inspect "${shortTitle}"` : "Inspect recent run",
+        kind: "route",
+        route: new URLSearchParams({ run: latestRun.runId }).toString(),
+      })
+    }
+    readonlyItems.push({
+      id: "browse-plugins",
+      label: "Browse plugins & skills",
+      kind: "route",
+      route: "section=plugins",
+    })
+    readonlyItems.push({
+      id: "open-projects",
+      label: "Open project workspaces",
+      kind: "route",
+      route: "section=project",
+    })
+    return readonlyItems.slice(0, 3)
+  }
+
+  /** @type {Array<{ id: string, label: string, kind: "prompt" | "route", text?: string, route?: string, openTemplates?: boolean }>} */
+  const items = [
+    {
+      id: "map-repo",
+      label: `Explain ${name} structure`,
+      kind: "prompt",
+      text: `Summarize the repository layout, key modules, and test setup in ${name} before making changes.`,
+    },
+  ]
+
+  if (latestRun?.runId && shortTitle && ["failed", "waiting_approval", "running"].includes(latestRun.status ?? "")) {
+    items.push({
+      id: "follow-up-run",
+      label: `Plan next steps for "${shortTitle}"`,
+      kind: "prompt",
+      text: `Outline safe next steps for run "${rawTitle}" (currently ${String(latestRun.status).replaceAll("_", " ")}), including files to inspect and checks to verify.`,
+    })
+  } else {
+    items.push({
+      id: "plan-change",
+      label: "Plan a change step-by-step",
+      kind: "prompt",
+      text: `Help me scope a focused change in ${name}: identify target files, potential edge cases, and verification commands.`,
+    })
+  }
+
+  if (canStartRuns) {
+    items.push({
+      id: "task-templates",
+      label: "Open governed task templates",
+      kind: "route",
+      route: "new",
+      openTemplates: true,
+    })
+  } else {
+    items.push({
+      id: "browse-plugins",
+      label: "Browse plugins & skills",
+      kind: "route",
+      route: "section=plugins",
+    })
+  }
+
+  return items
+}
+
+/**
+ * Splits a single line of plain text into inline runs for plain text, inline
+ * code, and strong spans without interpreting HTML.
+ * @param {string} line
+ * @returns {Array<{ type: "text" | "code" | "strong", text: string }>}
+ */
+function parseInlineRuns(line) {
+  /** @type {Array<{ type: "text" | "code" | "strong", text: string }>} */
+  const runs = []
+  let index = 0
+  let buffer = ""
+
+  const flush = () => {
+    if (buffer) {
+      runs.push({ type: "text", text: buffer })
+      buffer = ""
+    }
+  }
+
+  while (index < line.length) {
+    if (line[index] === "`") {
+      const end = line.indexOf("`", index + 1)
+      if (end > index + 1) {
+        flush()
+        runs.push({ type: "code", text: line.slice(index + 1, end) })
+        index = end + 1
+        continue
+      }
+    }
+    if (line.startsWith("**", index)) {
+      const end = line.indexOf("**", index + 2)
+      if (end > index + 2) {
+        flush()
+        runs.push({ type: "strong", text: line.slice(index + 2, end) })
+        index = end + 2
+        continue
+      }
+    }
+    buffer += line[index]
+    index += 1
+  }
+  flush()
+  return runs.length ? runs : [{ type: "text", text: line }]
+}
+
+/**
+ * Parses assistant chat text into a safe block AST (headings, paragraphs,
+ * unordered/ordered lists, and fenced code blocks) with inline code and bold
+ * segments. Callers render text nodes via `.textContent` rather than HTML.
+ * @param {string} text
+ * @returns {Array<
+ *   | { type: "code", lang: string, content: string }
+ *   | { type: "heading", level: 1 | 2 | 3, runs: Array<{ type: "text" | "code" | "strong", text: string }> }
+ *   | { type: "list", ordered: boolean, items: Array<Array<{ type: "text" | "code" | "strong", text: string }>> }
+ *   | { type: "paragraph", lines: Array<Array<{ type: "text" | "code" | "strong", text: string }>> }
+ * >}
+ */
+export function parseAssistantBlocks(text) {
+  if (typeof text !== "string" || !text.trim()) return []
+  const sourceLines = text.replace(/\r\n?/g, "\n").split("\n")
+  /** @type {ReturnType<typeof parseAssistantBlocks>} */
+  const blocks = []
+  let index = 0
+
+  while (index < sourceLines.length) {
+    const raw = sourceLines[index]
+    const fence = raw.match(/^\s*```([A-Za-z0-9_+-]*)\s*$/)
+    if (fence) {
+      const lang = fence[1] ?? ""
+      index += 1
+      const codeLines = []
+      while (index < sourceLines.length && !/^\s*```\s*$/.test(sourceLines[index])) {
+        codeLines.push(sourceLines[index])
+        index += 1
+      }
+      if (index < sourceLines.length && /^\s*```\s*$/.test(sourceLines[index])) index += 1
+      blocks.push({ type: "code", lang, content: codeLines.join("\n") })
+      continue
+    }
+
+    if (!raw.trim()) {
+      index += 1
+      continue
+    }
+
+    const heading = raw.match(/^(#{1,3})\s+(.+)$/)
+    if (heading) {
+      const level = /** @type {1 | 2 | 3} */ (heading[1].length)
+      blocks.push({ type: "heading", level, runs: parseInlineRuns(heading[2].trim()) })
+      index += 1
+      continue
+    }
+
+    const unordered = raw.match(/^\s*[-*]\s+(.+)$/)
+    const ordered = raw.match(/^\s*\d+[.)]\s+(.+)$/)
+    if (unordered || ordered) {
+      const isOrdered = Boolean(ordered)
+      const pattern = isOrdered ? /^\s*\d+[.)]\s+(.+)$/ : /^\s*[-*]\s+(.+)$/
+      const items = []
+      while (index < sourceLines.length) {
+        const match = sourceLines[index].match(pattern)
+        if (!match) break
+        items.push(parseInlineRuns(match[1].trim()))
+        index += 1
+      }
+      blocks.push({ type: "list", ordered: isOrdered, items })
+      continue
+    }
+
+    const paragraphLines = []
+    while (index < sourceLines.length) {
+      const candidate = sourceLines[index]
+      if (!candidate.trim()) break
+      if (/^\s*```/.test(candidate)) break
+      if (/^(#{1,3})\s+/.test(candidate)) break
+      if (/^\s*(?:[-*]|\d+[.)])\s+/.test(candidate)) break
+      paragraphLines.push(parseInlineRuns(candidate))
+      index += 1
+    }
+    if (paragraphLines.length) blocks.push({ type: "paragraph", lines: paragraphLines })
+  }
+
+  return blocks
+}

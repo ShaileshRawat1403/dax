@@ -10,6 +10,7 @@ import {
   formatClock,
   formatDuration,
   formatWhen,
+  homeSuggestions,
   lines,
   matchesFilter,
   milestones,
@@ -44,8 +45,8 @@ import {
   isReviewEvent,
   parseTaskDraft,
   pendingApprovals,
+  prioritizedSafeguardItems,
   runPhases,
-  safeguardItems,
   summarizeApprovals,
   taskDraftKey,
   waitingRefreshDelay,
@@ -134,6 +135,7 @@ let pendingRouteFocus = false
 let lastRunSnapshot
 let lastQueueSnapshot
 const openChecks = new Map()
+const openCliDetails = new Map()
 let eventLogOpen = false
 let openFiles = new Map()
 let reviewedRunId
@@ -215,7 +217,7 @@ function syncProjectContext(run) {
 }
 
 function syncProjectNavigationUrls() {
-  for (const link of document.querySelectorAll("[data-composer-route], .workspace-sections a, [data-workspace-section]")) {
+  for (const link of document.querySelectorAll("[data-composer-route], [data-workspace-section]")) {
     const rawHref = link.getAttribute("href")
     if (!rawHref) continue
     const cleanPath = rawHref.replace(/([?&])project=[^&]*&?/g, "$1").replace(/[?&]$/, "")
@@ -427,34 +429,87 @@ function syncRailCurrent() {
       : route.section
         ? route.section === "project"
           ? "rail-project"
-          : undefined
+          : route.section === "governance"
+            ? "rail-governance"
+            : undefined
         : runFilter === "attention"
           ? "rail-queue"
           : "rail-runs"
-  for (const id of ["rail-new", "rail-runs", "rail-queue", "rail-project"]) {
+  for (const id of ["rail-new", "rail-runs", "rail-queue", "rail-project", "rail-governance"]) {
     if (id === current) byId(id).setAttribute("aria-current", "page")
     else byId(id).removeAttribute("aria-current")
   }
-  for (const link of document.querySelectorAll(".workspace-sections a, [data-workspace-section]")) {
+  for (const link of document.querySelectorAll("[data-workspace-section]")) {
     if ((link.dataset.section ?? link.dataset.workspaceSection) === route.section)
       link.setAttribute("aria-current", "page")
     else link.removeAttribute("aria-current")
   }
 }
 
-/** Suggestion cards under the start greeting: the runs that are waiting on the reader. */
+/** Home greeting cue and capability-grounded starting points; #starter retains pending run shortcuts. */
 function renderHome() {
+  const allRuns = queueGroups.flatMap(([, runs]) => runs)
+  const waiting = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
+  const active = queueGroups.find(([title]) => title === "In progress")?.[1] ?? []
+  const projectName = projectDisplayName(project?.repository)
+
+  const chatSubtitle = byId("chat-empty-subtitle")
+  if (chatSubtitle) {
+    chatSubtitle.textContent = projectName
+      ? `Ask a question or plan work in ${projectName}. Chats stay text-only until you start a governed task.`
+      : "Ask a question or plan work in a text-only conversation."
+  }
+
+  const cue = byId("home-queue-cue")
+  if (cue) {
+    cue.replaceChildren()
+    cue.hidden = !waiting.length
+    if (waiting.length) {
+      const dot = node("span", undefined, "status-dot")
+      dot.setAttribute("aria-hidden", "true")
+      const label = node("span", `${plural(waiting.length, "run")} awaiting review`)
+      const openBtn = node("button", "Open next review →", "text-button home-queue-link")
+      openBtn.type = "button"
+      openBtn.addEventListener("click", openQueue)
+      cue.append(dot, label, openBtn)
+    }
+  }
+
+  const suggestBox = byId("home-suggestions")
+  if (suggestBox) {
+    suggestBox.replaceChildren()
+    const suggestions = projectLoaded
+      ? homeSuggestions({
+          projectName,
+          canChat: Boolean(project?.canChat),
+          canStartRuns: Boolean(project?.canStartRuns),
+          pendingCount: waiting.length,
+          latestRun: waiting[0] ?? active[0] ?? allRuns[0],
+        })
+      : []
+    suggestBox.hidden = !suggestions.length
+    for (const item of suggestions) {
+      const btn = node("button", item.label, "home-suggest-chip")
+      btn.type = "button"
+      btn.dataset.suggestion = item.id
+      btn.addEventListener("click", () => {
+        if (item.kind === "prompt" && item.text) {
+          chat.prefill(item.text)
+        } else if (item.kind === "route" && item.route !== undefined) {
+          navigate(item.route, { focusComposer: item.route === "new" && !item.openTemplates })
+          if (item.openTemplates) setTemplateMenu(true)
+        }
+      })
+      suggestBox.append(btn)
+    }
+  }
+
   const briefing = byId("visit-briefing")
-  const counts = visitBriefing(
-    queueGroups.flatMap(([, runs]) => runs),
-    previousVisit,
-  )
+  const counts = visitBriefing(allRuns, previousVisit)
   briefing.hidden = !counts.length
   briefing.textContent = counts.length ? `Since your last visit · ${counts.join(" · ")}` : ""
   const cards = byId("home-cards")
   cards.replaceChildren()
-  const waiting = queueGroups.find(([title]) => title === "Needs review")?.[1] ?? []
-  const active = queueGroups.find(([title]) => title === "In progress")?.[1] ?? []
   const items = [...waiting, ...active].slice(0, 3)
   if (!items.length) return
   cards.append(node("h3", "Pick up where you left off", "home-label"))
@@ -1070,7 +1125,9 @@ function renderDecisionBrief(run) {
     }
     renderBriefBody(block, brief)
   }
-  section.append(node("p", "The browser cannot approve or deny. Run the command in your terminal.", "gov-note"))
+  section.append(
+    node("p", "The browser cannot approve or deny edits. Open Approval or run a command in your terminal.", "gov-note"),
+  )
 }
 
 function riskPill(risk, prefix) {
@@ -1131,17 +1188,34 @@ function renderBriefBody(block, brief) {
     if (brief.consequence) fact("If approved", brief.consequence)
     block.append(facts)
   }
+  const actions = node("div", undefined, "gov-actions")
   if (brief.nudge) {
-    const open = node("button", undefined, "button primary")
-    open.type = "button"
-    open.dataset.focusKey = `${key}:open-changes`
-    open.append(node("span", "Open the changes"))
-    open.addEventListener("click", () => openReview("changes"))
-    const actions = node("div", undefined, "gov-actions")
-    actions.append(open)
-    block.append(actions)
+    const openChanges = node("button", undefined, "button primary")
+    openChanges.type = "button"
+    openChanges.dataset.focusKey = `${key}:open-changes`
+    openChanges.append(node("span", "Open changes"))
+    openChanges.addEventListener("click", () => openReview("changes"))
+    actions.append(openChanges)
   }
-  block.append(...briefCommands(brief, key))
+  const openApproval = node("button", undefined, brief.nudge ? "button" : "button primary")
+  openApproval.type = "button"
+  openApproval.dataset.focusKey = `${key}:open-approval`
+  openApproval.append(node("span", "Open Approval tab"))
+  openApproval.addEventListener("click", () => openReview("approval"))
+  actions.append(openApproval)
+  block.append(actions)
+
+  const commands = briefCommands(brief, key)
+  if (commands.length) {
+    const disclosure = node("details", undefined, "gov-cli-disclosure")
+    disclosure.open = Boolean(openCliDetails.get(brief.approvalId))
+    disclosure.addEventListener("toggle", () => {
+      if (disclosure.open) openCliDetails.set(brief.approvalId, true)
+      else openCliDetails.delete(brief.approvalId)
+    })
+    disclosure.append(node("summary", "Terminal approval commands"), ...commands)
+    block.append(disclosure)
+  }
 }
 
 function renderRunState(run, approvalSummary = summarizeApprovals(run)) {
@@ -1358,7 +1432,7 @@ function renderSafeguardStrip(safeguards) {
   strip.hidden = !safeguards
   strip.replaceChildren()
   if (!safeguards) return
-  const items = safeguardItems(safeguards, project?.trust)
+  const items = prioritizedSafeguardItems(safeguards, project?.trust)
   const warnings = items.filter((item) => item.tone === "warn").length
   const title = node("h3", "Safeguards", "gov-safeguards-title")
   title.id = "gov-safeguards-title"
@@ -2305,21 +2379,31 @@ async function loadRuntimeApprovals() {
 }
 
 function setRuntimeCount(count) {
-  const link = document.querySelector('.nav-row[data-section="governance"]')
-  if (!link) return
-  let badge = link.querySelector(".gov-nav-count")
+  const railBtn = byId("rail-governance")
+  const railBadge = byId("rail-governance-badge")
+  if (railBadge && railBtn) {
+    railBadge.hidden = !count
+    railBadge.textContent = count ? String(count) : ""
+    railBtn.setAttribute(
+      "aria-label",
+      count ? `Governance, ${plural(count, "runtime tool approval")} waiting` : "Governance",
+    )
+  }
+  const menuLink = document.querySelector('#workspace-menu [data-workspace-section="governance"]')
+  if (!menuLink) return
+  let badge = menuLink.querySelector(".gov-nav-count")
   if (!count) {
     badge?.remove()
-    link.removeAttribute("aria-description")
+    menuLink.removeAttribute("aria-description")
     return
   }
   if (!badge) {
     badge = node("span", undefined, "gov-nav-count")
     badge.setAttribute("aria-hidden", "true")
-    link.append(badge)
+    menuLink.append(badge)
   }
   badge.textContent = String(count)
-  link.setAttribute("aria-description", `${plural(count, "runtime tool approval")} waiting in the TUI`)
+  menuLink.setAttribute("aria-description", `${plural(count, "runtime tool approval")} waiting in the TUI`)
 }
 
 function renderRuntimeApprovals(card, data, reason) {
@@ -2666,7 +2750,10 @@ async function loadProject() {
   syncProjectContext(selectedRun)
   const crumb = byId("project-name")
   crumb.textContent = name || "DAX"
-  crumb.title = project?.repository ?? ""
+  const projectSwitch = byId("project-switch")
+  if (projectSwitch) {
+    projectSwitch.title = name ? `Workspace: ${name} · Open Projects` : "Projects & repositories"
+  }
   byId("workspace-menu-heading").textContent = name || "DAX workspace"
   byId("workspace-menu-access").textContent = project
     ? project.canChat
@@ -2675,8 +2762,9 @@ async function loadProject() {
     : "Workspace unavailable"
   const starterProject = byId("starter-project")
   starterProject.textContent = name || "This project"
-  starterProject.parentElement.title = project?.repository ?? "Repository"
+  starterProject.parentElement.title = name ? `Repository: ${name}` : "Repository"
   byId("launch-state").hidden = !project || project.canStartRuns
+  renderHome()
   if (project?.repository && visitRepository !== project.repository) {
     visitRepository = project.repository
     previousVisit = undefined
@@ -3373,14 +3461,9 @@ byId("rail-runs").addEventListener("click", () => {
 })
 byId("rail-queue").addEventListener("click", openQueue)
 byId("rail-project").addEventListener("click", () => navigate("section=project"))
-for (const link of document.querySelectorAll(".workspace-sections a")) {
-  link.href = reviewProjectUrl(link.getAttribute("href"))
-  link.addEventListener("click", (event) => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    navigate("section=" + link.dataset.section)
-  })
-}
+byId("rail-governance").addEventListener("click", () => navigate("section=governance"))
+byId("project-switch").addEventListener("click", () => navigate("section=project"))
+byId("chat-model-button").addEventListener("click", () => navigate("section=account"))
 for (const button of document.querySelectorAll("[data-filter]")) {
   button.addEventListener("click", () => setRunFilter(button.dataset.filter))
 }
@@ -3509,10 +3592,14 @@ document.querySelector(".review-bar .tabs")?.addEventListener("keydown", (event)
   selectReviewView(target.dataset.view)
   target.focus()
 })
-byId("run-filter").addEventListener("input", renderQueue)
+byId("run-filter").addEventListener("input", () => {
+  renderQueue()
+  chat.setFilter(byId("run-filter").value)
+})
 byId("run-filter").addEventListener("keydown", (event) => {
   if (event.key === "Enter") {
-    const first = byId("run-list").querySelector(".run-link")
+    const first =
+      byId("run-list").querySelector(".run-link") ?? byId("chat-list").querySelector(".chat-link")
     if (first) {
       event.preventDefault()
       first.click()
@@ -3543,6 +3630,7 @@ for (const link of document.querySelectorAll("[data-composer-route]")) {
   })
 }
 byId("search-key").textContent = isMac ? "⌘K" : "Ctrl K"
+byId("new-chat").title = isMac ? "New chat (⌘⇧Enter)" : "New chat (Ctrl+Shift+Enter)"
 globalThis.addEventListener("popstate", () => {
   const previousProject = loadedProjectId
   route = readRoute()

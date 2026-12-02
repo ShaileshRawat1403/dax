@@ -629,3 +629,26 @@ test("approval aggregation helpers cannot diverge across empty, unknown, pending
     }
   }
 })
+
+test("prioritizedSafeguardItems surfaces warning safeguards ahead of neutral ones without altering safeguardItems", () => {
+  const safeguards = {
+    risk: "low",
+    startedAt: "2026-06-01T12:00:00Z",
+    timeoutMs: 60_000,
+    sandbox: { provider: "git-worktree", filesystem: "checkout-write-only" },
+    network: { mode: "full", enforcement: "none" },
+  }
+  const trust = { state: "trusted" }
+  const baseOrder = governance.safeguardItems(safeguards, trust)
+  const prioritized = governance.prioritizedSafeguardItems(safeguards, trust)
+
+  expect(baseOrder[0]?.label).toBe("Risk")
+  expect(prioritized[0]).toMatchObject({ label: "Network", tone: "warn" })
+  expect(prioritized.map((item: { label: string }) => item.label)).toEqual([
+    "Network",
+    "Risk",
+    "Time limit",
+    "Sandbox",
+    "Project trust",
+  ])
+})

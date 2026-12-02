@@ -1,5 +1,5 @@
 /* global document */
-import { reviewProjectUrl } from "/review/model.js"
+import { formatWhen, parseAssistantBlocks, reviewProjectUrl } from "/review/model.js"
 
 const base = "/review/chats"
 const byId = (id) => document.getElementById(id)
@@ -34,6 +34,79 @@ function element(tag, content, className) {
   return node
 }
 
+function copyToClipboard(text, button) {
+  if (!text) return
+  const done = () => {
+    if (!button) return
+    const previous = button.textContent
+    button.textContent = "Copied"
+    globalThis.setTimeout(() => {
+      if (button.isConnected) button.textContent = previous
+    }, 1400)
+  }
+  const api = globalThis.navigator?.clipboard?.writeText?.bind(globalThis.navigator.clipboard)
+  if (api) {
+    api(text).then(done).catch(() => {})
+  }
+}
+
+function appendInlineRuns(parent, runs) {
+  for (const run of runs) {
+    if (run.type === "code") parent.append(element("code", run.text, "inline-code"))
+    else if (run.type === "strong") parent.append(element("strong", run.text))
+    else parent.append(document.createTextNode(run.text))
+  }
+}
+
+function renderRichAssistantText(text) {
+  const container = element("div", undefined, "chat-message-text chat-message-rich")
+  const blocks = parseAssistantBlocks(text)
+  if (!blocks.length) {
+    container.textContent = text
+    return container
+  }
+  for (const block of blocks) {
+    if (block.type === "code") {
+      const wrap = element("div", undefined, "chat-code-wrap")
+      const head = element("div", undefined, "chat-code-head")
+      head.append(element("span", block.lang || "code", "chat-code-lang"))
+      const copyBtn = element("button", "Copy", "text-button chat-code-copy")
+      copyBtn.type = "button"
+      copyBtn.setAttribute("aria-label", "Copy code block")
+      copyBtn.addEventListener("click", () => copyToClipboard(block.content, copyBtn))
+      head.append(copyBtn)
+      const pre = element("pre", undefined, "chat-code")
+      pre.append(element("code", block.content))
+      wrap.append(head, pre)
+      container.append(wrap)
+      continue
+    }
+    if (block.type === "heading") {
+      const heading = element("h4", undefined, "chat-md-heading")
+      appendInlineRuns(heading, block.runs)
+      container.append(heading)
+      continue
+    }
+    if (block.type === "list") {
+      const list = element(block.ordered ? "ol" : "ul", undefined, "chat-md-list")
+      for (const itemRuns of block.items) {
+        const li = element("li")
+        appendInlineRuns(li, itemRuns)
+        list.append(li)
+      }
+      container.append(list)
+      continue
+    }
+    const p = element("p", undefined, "chat-md-p")
+    block.lines.forEach((lineRuns, lineIndex) => {
+      if (lineIndex > 0) p.append(element("br"))
+      appendInlineRuns(p, lineRuns)
+    })
+    container.append(p)
+  }
+  return container
+}
+
 export function createChat({ navigate, setTitle }) {
   const list = byId("chat-list")
   const form = byId("chat-form")
@@ -47,28 +120,45 @@ export function createChat({ navigate, setTitle }) {
   const unsent = new Map()
   let project, model, modelTask, creating, selection, stream
   let items = []
+  let filterQuery = ""
   let listTask, listTimer
   let listDirty = false
   let connected = false
   let snapshotKey
   let renderedProgress
+  let renderedFailureKey
 
   function setText(target, text) {
     if (target.textContent !== text) target.textContent = text
   }
 
   function renderList() {
+    const query = filterQuery.trim().toLowerCase()
+    const visible = query ? items.filter((item) => item.title?.toLowerCase().includes(query)) : items
     const fragment = document.createDocumentFragment()
     const focused = document.activeElement?.dataset.chatId
-    for (const item of items) {
-      const link = element("a", item.title, "chat-link")
+    for (const item of visible) {
+      const link = element("a", undefined, "chat-link")
       link.href = reviewProjectUrl(`/review?${chatQuery(item.id)}`)
       link.dataset.chatId = item.id
       link.title = item.title
       if (selection?.id === item.id) link.setAttribute("aria-current", "page")
+      const titleSpan = element("span", item.title, "chat-link-title")
+      link.append(titleSpan)
+      if (item.updatedAt) {
+        const meta = formatWhen(item.updatedAt)
+        const time = element("time", meta.text, "chat-link-time")
+        if (meta.title) time.title = meta.title
+        time.dateTime = String(item.updatedAt)
+        link.append(time)
+      }
       fragment.append(link)
     }
     list.replaceChildren(fragment)
+    setText(
+      byId("chat-list-status"),
+      !items.length ? "No conversations yet" : visible.length ? "" : "No matching chats",
+    )
     if (focused) [...list.children].find((item) => item.dataset.chatId === focused)?.focus({ preventScroll: true })
   }
 
@@ -81,8 +171,9 @@ export function createChat({ navigate, setTitle }) {
           items = result
           snapshotKey = key
           renderList()
+        } else {
+          setText(byId("chat-list-status"), items.length ? (filterQuery.trim() ? byId("chat-list-status").textContent : "") : "No conversations yet")
         }
-        setText(byId("chat-list-status"), items.length ? "" : "No conversations yet")
       })
       .catch(() => {
         list.replaceChildren()
@@ -135,9 +226,36 @@ export function createChat({ navigate, setTitle }) {
     const notice = byId("chat-access")
     setText(notice, availability)
     notice.hidden = !availability
-    setText(byId("chat-model"), model?.name ?? "")
-    setText(byId("chat-failure"), failure)
-    byId("chat-failure").hidden = !failure
+    const modelLabel =
+      model?.name ||
+      (project?.canChat
+        ? modelTask
+          ? "Loading…"
+          : model === null
+            ? "Not configured (CLI)"
+            : model === false
+              ? "Unavailable"
+              : ""
+        : "Configured in CLI")
+    setText(byId("chat-model"), modelLabel)
+
+    const failureNode = byId("chat-failure")
+    const unsentDraft = unsent.get(id)?.draft || input.value.trim()
+    const failureKey = `${id ?? ""}|${failure}|${Boolean(unsentDraft)}`
+    if (failureKey !== renderedFailureKey) {
+      renderedFailureKey = failureKey
+      failureNode.replaceChildren()
+      if (failure) {
+        failureNode.append(element("span", failure, "chat-failure-text"))
+        if (unsentDraft) {
+          const copyBtn = element("button", "Copy draft", "text-button chat-recover-btn")
+          copyBtn.type = "button"
+          copyBtn.addEventListener("click", () => copyToClipboard(unsent.get(id)?.draft || input.value, copyBtn))
+          failureNode.append(copyBtn)
+        }
+      }
+    }
+    failureNode.hidden = !failure
     input.disabled = !project?.canChat
     send.disabled = Boolean(
       !project?.canChat || !model || busy || creating || readError || (id && !data) || !input.value.trim(),
@@ -180,17 +298,54 @@ export function createChat({ navigate, setTitle }) {
     selection.rendered = key
     const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100
     const fragment = document.createDocumentFragment()
+    let lastUserPrompt = ""
     for (const message of data?.messages ?? []) {
       if (!message.failed && !message.text.some(Boolean)) continue
+      if (message.role === "user") {
+        lastUserPrompt = message.text.filter(Boolean).join("\n")
+      }
       const article = element("article", undefined, "chat-message")
       article.dataset.role = message.role
       const label = message.role === "user" ? "You" : "DAX"
       article.append(element("h3", label, "chat-message-author"))
       for (const text of message.text) {
-        if (text) article.append(element("div", text, "chat-message-text"))
+        if (!text) continue
+        if (message.role === "assistant") article.append(renderRichAssistantText(text))
+        else article.append(element("div", text, "chat-message-text"))
       }
-      if (message.failed)
-        article.append(element("p", "The model could not finish this response.", "chat-message-error"))
+      if (message.failed) {
+        const errorBox = element("div", undefined, "chat-message-error")
+        errorBox.append(element("p", "The model could not finish this response.", "chat-message-error-copy"))
+        if (lastUserPrompt) {
+          const promptToRecover = lastUserPrompt
+          const actions = element("div", undefined, "chat-error-actions")
+          const copyBtn = element("button", "Copy prompt", "text-button chat-recover-btn")
+          copyBtn.type = "button"
+          copyBtn.addEventListener("click", () => copyToClipboard(promptToRecover, copyBtn))
+          actions.append(copyBtn)
+          if (project?.canChat) {
+            const reuseBtn = element("button", "Edit & retry", "text-button chat-recover-btn")
+            reuseBtn.type = "button"
+            reuseBtn.addEventListener("click", () => {
+              if (input.value.trim() && reuseBtn.dataset.confirm !== "true") {
+                reuseBtn.dataset.confirm = "true"
+                reuseBtn.textContent = "Replace unsent draft?"
+                return
+              }
+              delete reuseBtn.dataset.confirm
+              reuseBtn.textContent = "Edit & retry"
+              input.value = promptToRecover
+              if (selection) drafts.set(selection.id, promptToRecover)
+              grow()
+              renderState()
+              input.focus()
+            })
+            actions.append(reuseBtn)
+          }
+          errorBox.append(actions)
+        }
+        article.append(errorBox)
+      }
       fragment.append(article)
     }
     messages.replaceChildren(fragment)
@@ -455,6 +610,18 @@ export function createChat({ navigate, setTitle }) {
       project = info ?? null
       if (selection && project?.canChat) loadModel()
       renderState()
+    },
+    setFilter(query) {
+      filterQuery = typeof query === "string" ? query : ""
+      renderList()
+    },
+    prefill(text) {
+      if (typeof text !== "string") return
+      input.value = text
+      if (selection) drafts.set(selection.id, text)
+      grow()
+      renderState()
+      if (!input.disabled) input.focus()
     },
     markCurrent() {
       for (const link of list.children) {

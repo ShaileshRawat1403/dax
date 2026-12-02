@@ -365,6 +365,18 @@ export function safeguardItems(safeguards, trust) {
   return items
 }
 
+/** Stable safeguard ordering for timeline display: surface warnings before neutral items. */
+export function prioritizedSafeguardItems(safeguards, trust) {
+  const items = safeguardItems(safeguards, trust)
+  const warnings = []
+  const rest = []
+  for (const item of items) {
+    if (item.tone === "warn") warnings.push(item)
+    else rest.push(item)
+  }
+  return [...warnings, ...rest]
+}
+
 /* ---------- Phases ---------- */
 
 export const phaseNames = ["understanding", "planning", "executing", "verifying", "complete"]

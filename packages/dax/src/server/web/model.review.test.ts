@@ -673,3 +673,79 @@ test("resolveRunReviewView preserves explicit selections across both polling int
     }),
   ).toBe("changes")
 })
+
+test("homeSuggestions only recommends actions supported by current workspace capabilities", () => {
+  const readOnly = model.homeSuggestions({
+    projectName: "acme-api",
+    canChat: false,
+    canStartRuns: false,
+    pendingCount: 2,
+    latestRun: { runId: "run_1", title: "Fix retry", status: "waiting_approval" },
+  })
+  expect(readOnly.every((item: { kind: string }) => item.kind === "route")).toBe(true)
+  expect(readOnly.some((item: { route?: string }) => item.route === "new")).toBe(false)
+
+  const chatOnly = model.homeSuggestions({
+    projectName: "acme-api",
+    canChat: true,
+    canStartRuns: false,
+    pendingCount: 0,
+  })
+  expect(chatOnly.some((item: { kind: string }) => item.kind === "prompt")).toBe(true)
+  expect(chatOnly.some((item: { route?: string }) => item.route === "new")).toBe(false)
+
+  const fullAccess = model.homeSuggestions({
+    projectName: "acme-api",
+    canChat: true,
+    canStartRuns: true,
+    pendingCount: 1,
+    latestRun: { runId: "run_2", title: "Harden auth middleware", status: "failed" },
+  })
+  expect(fullAccess.map((item: { id: string }) => item.id)).toEqual([
+    "map-repo",
+    "follow-up-run",
+    "task-templates",
+  ])
+})
+
+test("parseAssistantBlocks structures markdown blocks and preserves raw script tags safely as text", () => {
+  const input = [
+    "### Summary",
+    "",
+    "Inspect `src/http/retry.ts` and update **MAX_RETRIES**.",
+    "",
+    "1. Add jitter",
+    "2. Run `bun test`",
+    "",
+    "```ts",
+    "const x = '<script>alert(1)</script>'",
+    "```",
+  ].join("\n")
+
+  const blocks = model.parseAssistantBlocks(input)
+  expect(blocks.map((block: { type: string }) => block.type)).toEqual(["heading", "paragraph", "list", "code"])
+  expect(blocks[1]).toEqual({
+    type: "paragraph",
+    lines: [
+      [
+        { type: "text", text: "Inspect " },
+        { type: "code", text: "src/http/retry.ts" },
+        { type: "text", text: " and update " },
+        { type: "strong", text: "MAX_RETRIES" },
+        { type: "text", text: "." },
+      ],
+    ],
+  })
+  expect(blocks[2]).toMatchObject({ type: "list", ordered: true })
+  expect(blocks[3]).toEqual({
+    type: "code",
+    lang: "ts",
+    content: "const x = '<script>alert(1)</script>'",
+  })
+
+  const xssParagraph = model.parseAssistantBlocks("<script>alert(1)</script> stays literal")
+  expect(xssParagraph[0]).toEqual({
+    type: "paragraph",
+    lines: [[{ type: "text", text: "<script>alert(1)</script> stays literal" }]],
+  })
+})

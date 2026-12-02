@@ -591,8 +591,32 @@ select:focus-visible {
   gap: 4px;
   padding: 10px 12px 6px 22px;
 }
-.project-name {
+.project-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-ui);
+}
+.project-switcher:hover {
+  background: var(--hover);
+}
+.project-switcher .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+}
+.project-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -904,12 +928,12 @@ select:focus-visible {
   justify-content: center;
 }
 .conversation[data-mode="new"] .conversation-content {
-  padding-bottom: 8vh;
+  padding-bottom: clamp(24px, 5vh, 48px);
 }
 .starter {
   display: grid;
   justify-items: center;
-  gap: 26px;
+  gap: 22px;
   text-align: center;
 }
 #starter {
@@ -1334,6 +1358,16 @@ select:focus-visible {
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 2px;
+  border-radius: 9px;
+}
+.worker-pick-role {
+  flex: none;
+  padding-left: 8px;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  user-select: none;
 }
 .worker-pick .icon {
   position: absolute;
@@ -1351,8 +1385,8 @@ select:focus-visible {
   appearance: none;
   background-image: none;
   height: 32px;
-  max-width: 200px;
-  padding: 0 28px 0 10px;
+  max-width: 190px;
+  padding: 0 26px 0 6px;
   border: 0;
   border-radius: 9px;
   background-color: transparent;
@@ -2724,31 +2758,6 @@ button.tray-chip[aria-expanded="true"] {
 }
 
 /* ---------- Project page ---------- */
-.workspace-sections {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  margin: 12px 12px 4px;
-  padding: 8px 0;
-  border-block: 1px solid var(--line);
-}
-.workspace-sections .nav-row {
-  gap: 7px;
-  height: 32px;
-  padding-inline: 8px;
-  font-size: 12px;
-  color: var(--text-2);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.workspace-sections .icon {
-  flex: 0 0 14px;
-  height: 14px;
-}
-.workspace-sections [aria-current="page"] {
-  color: var(--text);
-  background: var(--hover);
-}
 .section-heading {
   margin-block: 8px 22px;
 }
@@ -3309,13 +3318,27 @@ button.tray-chip[aria-expanded="true"] {
   padding: 0;
 }
 .chat-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-width: 0;
   padding: 6px 10px 6px 14px;
-  overflow: hidden;
   border-radius: 8px;
   color: var(--text-2);
   font-size: 13px;
+}
+.chat-link-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-link-time {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--text-xs);
   white-space: nowrap;
 }
 .chat-link:hover,
@@ -3375,13 +3398,64 @@ button.tray-chip[aria-expanded="true"] {
 }
 .chat-empty {
   gap: 12px;
-  margin: clamp(18px, 16vh, 130px) auto 24px;
+  margin: clamp(16px, 11vh, 92px) auto 20px;
 }
 .chat-empty .starter-mark {
   margin-bottom: 5px;
 }
 .chat-empty p {
+  max-width: 50ch;
   color: var(--text-2);
+}
+.home-queue-cue {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--text-md);
+}
+.home-queue-cue .status-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: none;
+}
+.home-queue-link {
+  color: var(--accent);
+  font-size: var(--text-md);
+  font-weight: 550;
+}
+.home-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 640px;
+  margin-top: 4px;
+}
+.home-suggest-chip {
+  min-height: 32px;
+  padding: 6px 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--text-md);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-ui), border-color var(--dur-fast) var(--ease-ui),
+    color var(--dur-fast) var(--ease-ui);
+}
+.home-suggest-chip:hover {
+  background: var(--hover);
+  border-color: var(--line-2);
+  color: var(--text);
 }
 #chat-messages {
   display: grid;
@@ -3417,6 +3491,66 @@ button.tray-chip[aria-expanded="true"] {
   white-space: pre-wrap;
   line-height: 1.6;
 }
+.chat-message-text.chat-message-rich {
+  display: grid;
+  gap: 10px;
+  white-space: normal;
+}
+.chat-md-p {
+  margin: 0;
+}
+.chat-md-heading {
+  margin: 4px 0 0;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.chat-md-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 20px;
+}
+.inline-code {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 0.9em;
+}
+.chat-code-wrap {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.chat-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.chat-code-lang {
+  text-transform: lowercase;
+}
+.chat-code-copy,
+.chat-recover-btn {
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
+.chat-code {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .chat-message-text + .chat-message-text {
   margin-top: 0.75em;
 }
@@ -3426,6 +3560,8 @@ button.tray-chip[aria-expanded="true"] {
   font-size: var(--text-md);
 }
 .chat-message-error {
+  display: grid;
+  gap: 8px;
   margin-top: var(--space-3);
   padding: 10px 12px;
   border-radius: var(--radius);
@@ -3435,20 +3571,67 @@ button.tray-chip[aria-expanded="true"] {
   font-size: var(--text-md);
   line-height: 1.45;
 }
+.chat-message-error-copy {
+  margin: 0;
+}
+.chat-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.chat-failure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--bad-soft);
+  box-shadow: inset 3px 0 0 var(--bad);
+  color: var(--text);
+  font-size: var(--text-md);
+}
+.chat-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-ui), border-color var(--dur-fast) var(--ease-ui),
+    color var(--dur-fast) var(--ease-ui);
+}
+.chat-model-pill:hover {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text);
+}
+.composer-role-label {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  font-weight: 550;
+}
 .chat-model,
 .chat-keys {
   min-width: 0;
   overflow: hidden;
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chat-model {
-  padding-inline: 12px;
-}
 .chat-keys {
   margin-right: 8px;
+  color: var(--text-3);
 }
 
 @media (max-width: 759px) {
@@ -3716,6 +3899,22 @@ button.tray-chip[aria-expanded="true"] {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.gov-cli-disclosure {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.gov-cli-disclosure summary {
+  color: var(--text-2);
+  font-size: var(--text-md);
+  font-weight: 550;
+  cursor: pointer;
+}
+.gov-cli-disclosure summary:hover {
+  color: var(--text);
 }
 .gov-command {
   display: grid;
@@ -4350,6 +4549,9 @@ button.tray-chip[aria-expanded="true"] {
   .composer-modes a,
   .composer-skills,
   .worker-pick select,
+  .project-switcher,
+  .home-suggest-chip,
+  .chat-model-pill,
   .text-button,
   .gov-link,
   .meta-button,

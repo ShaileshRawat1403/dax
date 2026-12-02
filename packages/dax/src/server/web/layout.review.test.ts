@@ -112,3 +112,15 @@ test("select dropdowns suppress native chevrons, diff wrap defaults on, commands
   expect(css).toContain("env(safe-area-inset-bottom")
   expect(css).toMatch(/\.sidebar-conversations\s*\{[^}]*margin:\s*0 var\(--space-3\)/)
 })
+
+test("builder workspace removes duplicate sidebar section links and provides calm home and role controls", () => {
+  expect(html).toContain('id="rail-governance"')
+  expect(html).not.toContain('class="workspace-sections"')
+  expect(html).toContain('id="project-switch"')
+  expect(html).toContain('id="home-queue-cue"')
+  expect(html).toContain('id="home-suggestions"')
+  expect(html).toContain('id="chat-model-button"')
+  expect(html).toContain('class="worker-pick-role"')
+  expect(css).toContain(".gov-cli-disclosure")
+  expect(css).toContain(".home-suggest-chip")
+})

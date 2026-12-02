@@ -159,6 +159,16 @@
           <button id="rail-project" class="icon-button rail-item" type="button" aria-label="Projects" title="Projects">
             <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>
           </button>
+          <button
+            id="rail-governance"
+            class="icon-button rail-item"
+            type="button"
+            aria-label="Governance"
+            title="Governance"
+          >
+            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg
+            ><span id="rail-governance-badge" class="rail-badge" hidden></span>
+          </button>
         </nav>
         <button
           id="rail-search"
@@ -276,7 +286,15 @@
                 <div id="chat-empty" class="starter chat-empty">
                   <span class="starter-mark" aria-hidden="true"></span>
                   <h3>What’s on your mind?</h3>
-                  <p>Ask a question or plan work in a text-only conversation.</p>
+                  <p id="chat-empty-subtitle">Ask a question or plan work in a text-only conversation.</p>
+                  <div id="home-queue-cue" class="home-queue-cue" hidden></div>
+                  <div
+                    id="home-suggestions"
+                    class="home-suggestions"
+                    role="group"
+                    aria-label="Suggested starting points"
+                    hidden
+                  ></div>
                 </div>
                 <div id="chat-messages"></div>
                 <p id="chat-progress" class="chat-progress" role="status" hidden></p>
@@ -365,7 +383,15 @@
                   aria-describedby="chat-access"
                 ></textarea>
                 <div class="composer-bar">
-                  <span id="chat-model" class="chat-model"></span>
+                  <button
+                    id="chat-model-button"
+                    class="chat-model-pill"
+                    type="button"
+                    title="Chat model configured in DAX CLI — open Account &amp; settings"
+                  >
+                    <span class="composer-role-label">Chat model</span>
+                    <span id="chat-model" class="chat-model"></span>
+                  </button>
                   <span class="tray-spacer"></span>
                   <span class="chat-keys" aria-hidden="true">Enter to send</span>
                   <button
@@ -381,7 +407,7 @@
                 </div>
               </form>
               <p id="chat-access" class="composer-access" role="status" hidden></p>
-              <p id="chat-failure" class="launch-error" role="alert" hidden></p>
+              <div id="chat-failure" class="launch-error chat-failure" role="alert" hidden></div>
             </div>
             <div id="task-dock" class="composer-dock">
               <form id="quick-task" class="composer" aria-labelledby="composer-label">
@@ -432,8 +458,8 @@
                   </button>
                 </div>
                 <div class="composer-bar task-bar">
-                  <label class="worker-pick">
-                    <span class="visually-hidden">Worker</span>
+                  <label class="worker-pick" title="Execution worker runtime">
+                    <span class="worker-pick-role">Worker</span>
                     <select id="quick-worker">
                       <option value="codex">Codex CLI</option>
                       <option value="claude">Claude Code</option>
@@ -443,7 +469,7 @@
                     <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
                   </label>
                   <label id="model-pick" class="worker-pick" hidden>
-                    <span class="visually-hidden">Antigravity model</span>
+                    <span class="worker-pick-role">Model</span>
                     <select id="quick-model"></select>
                     <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
                   </label>
@@ -586,15 +612,24 @@
 
       <aside id="run-sidebar" class="sidebar" aria-label="Workspace history">
         <div class="sidebar-top">
-          <button id="nav-back" class="icon-button" type="button" aria-label="Back" title="Back">
+          <button id="nav-back" class="icon-button" type="button" aria-label="Back" title="History back">
             <svg class="icon" aria-hidden="true"><use href="#i-back" /></svg>
           </button>
-          <button id="nav-forward" class="icon-button" type="button" aria-label="Forward" title="Forward">
+          <button id="nav-forward" class="icon-button" type="button" aria-label="Forward" title="History forward">
             <svg class="icon" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
         </div>
         <div class="sidebar-head">
-          <p id="project-name" class="project-name">DAX</p>
+          <button
+            id="project-switch"
+            class="project-switcher"
+            type="button"
+            aria-label="Switch project workspace"
+            title="Projects &amp; repositories"
+          >
+            <span id="project-name" class="project-name">DAX</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+          </button>
           <button
             id="filter-toggle"
             class="icon-button"
@@ -602,7 +637,7 @@
             aria-controls="run-filters"
             aria-expanded="false"
             aria-label="Filter runs"
-            title="Filter runs"
+            title="Filter runs by status"
           >
             <svg class="icon" aria-hidden="true"><use href="#i-filter" /></svg>
           </button>
@@ -612,44 +647,30 @@
             type="button"
             aria-controls="search-row"
             aria-expanded="false"
-            aria-label="Search runs"
-            title="Search runs"
+            aria-label="Search chats and runs"
+            title="Search chats &amp; runs"
           >
             <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
           </button>
         </div>
         <div id="search-row" class="search" hidden>
           <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
-          <label class="visually-hidden" for="run-filter">Search runs</label>
-          <input id="run-filter" type="search" placeholder="Search runs" autocomplete="off" />
+          <label class="visually-hidden" for="run-filter">Search chats and runs</label>
+          <input id="run-filter" type="search" placeholder="Search chats &amp; runs" autocomplete="off" />
           <kbd id="search-key" aria-hidden="true">⌘K</kbd>
         </div>
         <div class="sidebar-nav">
-          <button id="new-chat" class="nav-row new-chat" type="button">
+          <button id="new-chat" class="nav-row new-chat" type="button" title="New chat">
             <svg class="icon" aria-hidden="true"><use href="#i-compose" /></svg><span>New chat</span>
           </button>
-          <button id="new-task" class="nav-row" type="button">
-            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span>New task</span>
+          <button id="new-task" class="nav-row" type="button" title="New governed task">
+            <svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg><span>New governed task</span>
           </button>
           <button id="next-review" class="nav-row" type="button" hidden>
             <span class="nav-dot" aria-hidden="true"></span><span>Next review</span
             ><span id="review-count" class="badge"></span>
           </button>
         </div>
-        <nav class="workspace-sections" aria-label="Workspace sections">
-          <a class="nav-row" data-section="project" href="/review?section=project"
-            ><svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>Projects</a
-          >
-          <a class="nav-row" data-section="plugins" href="/review?section=plugins"
-            ><svg class="icon" aria-hidden="true"><use href="#i-command" /></svg>Plugins</a
-          >
-          <a class="nav-row" data-section="governance" href="/review?section=governance"
-            ><svg class="icon" aria-hidden="true"><use href="#i-shield" /></svg>Governance</a
-          >
-          <a class="nav-row" data-section="account" href="/review?section=account"
-            ><svg class="icon" aria-hidden="true"><use href="#i-info" /></svg>Account</a
-          >
-        </nav>
         <div id="run-filters" class="filters" role="group" aria-label="Filter runs" hidden>
           <button type="button" data-filter="all" aria-pressed="true">All</button>
           <button type="button" data-filter="attention" aria-pressed="false">Needs review</button>
